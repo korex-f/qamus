@@ -117,6 +117,9 @@ pub struct Example {
     pub kind: Option<String>,
     pub english: Option<String>,
     pub translation: Option<String>,
+    /// Bibliographic reference; only quotations carry one.
+    #[serde(rename = "ref")]
+    pub reference: Option<serde_json::Value>,
 }
 
 #[derive(Debug, Default, Deserialize)]
@@ -163,8 +166,16 @@ impl Sense {
 }
 
 impl Example {
+    /// A quotation: typed so, carrying a `ref`, an elided excerpt (text
+    /// starting with "[…]" or "[...]"), or an untyped citation block.
     pub fn is_quotation(&self) -> bool {
+        let t = self.text.trim_start();
         self.kind.as_deref() == Some("quotation")
+            || self.reference.is_some()
+            || t.starts_with("[…]")
+            || t.starts_with("[...]")
+            // Untyped "1782 Author Title\n“quote”": a citation line, then the quote.
+            || (self.kind.as_deref() != Some("example") && t.contains('\n'))
     }
 
     /// `english` or `translation` (equal in samples; the big-file French
@@ -196,6 +207,18 @@ impl Entry {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn quotations_are_recognised() {
+        let ex = |j: &str| serde_json::from_str::<Example>(j).unwrap();
+        assert!(ex(r#"{"text":"x","type":"quotation"}"#).is_quotation());
+        assert!(ex(r#"{"text":"x","ref":"Book, 1900"}"#).is_quotation());
+        assert!(ex(r#"{"text":"[…] and on the 18th","type":"example"}"#).is_quotation());
+        assert!(ex(r#"{"text":"[...] and"}"#).is_quotation());
+        assert!(ex(r#"{"text":"1782 Burney\n“luck”"}"#).is_quotation());
+        assert!(!ex(r#"{"text":"I ran home.","type":"example"}"#).is_quotation());
+        assert!(!ex(r#"{"text":"Il court."}"#).is_quotation());
+    }
+
     use super::*;
 
     #[test]
