@@ -219,6 +219,14 @@ Command: `qamus-pack build --en <file> --fr <file> --out <pack.sqlite> [--name e
 - Without a pack, `qamus run` shows the REST definition and a notice explaining `qamus data install en-fr`; `--fr` etc. fail with "no offline data installed".
 - Expected size: about 425 MB uncompressed (about 380 MB Kaikki plus about 45 MB Tatoeba) and **about 65–75 MB compressed**, with ±30% uncertainty until the real build (step 6), which will report the actual numbers.
 
+## Building a data pack
+
+- **Locally:** `scripts/build-pack.sh [WORK_DIR]` (or `$WORK`, default `./build`, git-ignored). It downloads the Kaikki English/French `.jsonl.gz` and the Tatoeba `eng`/`fra` `*_sentences_detailed.tsv.bz2` plus `eng/eng-fra_links.tsv.bz2` (resumable curl, User-Agent `qamus-pack-build`), checks them (`gzip -t`, `bunzip2 -kf`), derives the version (Kaikki: `Last-Modified` of the English dump as `YYYY.MM.DD`, override `$KAIKKI_VERSION`; Tatoeba: `Last-Modified` of the links file as `YYYY-MM-DD`, override `$TATOEBA_DATE`), runs `qamus-pack build`, then writes `qamus-en-fr.sqlite.zst` (`zstd -19 --long=27 -T0`), `.sha256`, `manifest.json`, `NOTICE.txt` and `LICENSE-DATA.txt` and prints a size summary. Needs curl, bzip2, zstd and cargo. About 600 MB of downloads and a long, CPU-heavy build.
+- `--long=27` is safe: `ruzstd` only rejects windows above the format maximum, so the installer decodes it (it allocates a 128 MiB window while decompressing).
+- **CI:** `.github/workflows/build-pack.yml`, `workflow_dispatch` only (optional inputs `kaikki_version`, `tatoeba_date`), ubuntu-latest, 90 minute timeout. It runs the script, uploads the assets as the workflow artifact `pack-en-fr`, and publishes them to the release tagged `packs` (created as "Data packs" if missing, `gh release upload packs ... --clobber`) with the default `GITHUB_TOKEN` (`contents: write`).
+- **Release `packs`:** fixed tag, holds `qamus-en-fr.sqlite.zst`, `qamus-en-fr.sqlite.zst.sha256`, `manifest.json`, `NOTICE.txt`, `LICENSE-DATA.txt`. Each build replaces them in place, so `MANIFEST_URL` in `install.rs` stays valid.
+- **Manifest** (exactly what `install.rs` deserializes; `license` is informational): `{"packs":[{"name":"en-fr","version":"<kaikki date>","url":"https://github.com/korex-f/qamus/releases/download/packs/qamus-en-fr.sqlite.zst","sha256":"<of the .zst>","size":<zst bytes>,"uncompressed_size":<sqlite bytes>,"license":"…"}]}`.
+
 ## JSON contract v2
 
 `--json` output is what Walker, Hyprland scripts and the GTK app consume. **Schema 2 replaced schema 1.** The serde derives in `core/src/entry.rs` are the contract; `JSON_SCHEMA_VERSION = 2` is the single version constant (the REST `LookupResult` is internal and never printed). Optional fields and empty lists are omitted. The CLI prints pretty JSON.
