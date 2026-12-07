@@ -171,7 +171,7 @@ Command: `qamus-pack build`.
 - Release asset: zstd-compressed `.sqlite.zst`, plus `.sha256` and a `manifest.json`, with the pack's own LICENSE/NOTICE. GitHub Releases allow up to 2 GiB per file with no bandwidth limit.
 - `qamus data install en-fr` downloads the asset with `ureq`, verifies the sha256 (`sha2`), stream-decompresses with `ruzstd` (pure Rust, so the CLI has no C zstd), writes to a temporary file and renames atomically, then checks `pack_meta.schema`. `qamus data list|remove` manage installed packs.
 - Without a pack, `qamus run` falls back to REST definitions and explains how to install the pack.
-- Expected size: about 380 MB uncompressed (about 335 MB Kaikki plus about 45 MB Tatoeba) and **about 65–75 MB compressed**, with ±30% uncertainty until the real build (step 6), which will report the actual numbers.
+- Expected size: about 425 MB uncompressed (about 380 MB Kaikki plus about 45 MB Tatoeba) and **about 65–75 MB compressed**, with ±30% uncertainty until the real build (step 6), which will report the actual numbers.
 
 ## JSON contract v2 (planned, step 5; finalized with the implementation)
 
