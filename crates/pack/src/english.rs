@@ -50,6 +50,12 @@ pub fn section_for_pos(fr_pos: &str, sections: &[&str]) -> Option<usize> {
     }
 }
 
+/// A synonym is kept when it is not the headword itself (after `search_key`)
+/// and not a case-insensitive repeat.
+fn keep_synonym(headword: &str, w: &str, seen: &mut HashSet<String>) -> bool {
+    !w.is_empty() && search_key(w) != search_key(headword) && seen.insert(w.to_lowercase())
+}
+
 pub fn process(db: &Db, e: &Entry, ctx: &Ctx<'_>) -> Result<()> {
     let plans = plan_sections(&e.pos, &e.senses);
     if plans.is_empty() {
@@ -99,8 +105,7 @@ pub fn process(db: &Db, e: &Entry, ctx: &Ctx<'_>) -> Result<()> {
                 let mut seen = HashSet::new();
                 for syn in &e.senses[i].synonyms {
                     if let Some(w) = syn.word.as_deref().map(str::trim)
-                        && !w.is_empty()
-                        && seen.insert(w)
+                        && keep_synonym(&e.word, w, &mut seen)
                     {
                         db.synonym(id, Some(ins.id), w)?;
                     }
@@ -121,8 +126,7 @@ pub fn process(db: &Db, e: &Entry, ctx: &Ctx<'_>) -> Result<()> {
         let mut seen = HashSet::new();
         for syn in e.synonyms.iter().take(MAX_TOP_SYNONYMS) {
             if let Some(w) = syn.word.as_deref().map(str::trim)
-                && !w.is_empty()
-                && seen.insert(w)
+                && keep_synonym(&e.word, w, &mut seen)
             {
                 db.synonym(secs[0].id, None, w)?;
             }

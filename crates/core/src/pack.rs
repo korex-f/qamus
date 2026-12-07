@@ -432,7 +432,7 @@ impl Pack {
                 pos_label: sec.pos_label.clone(),
                 forms: parse_json_vec(sec.forms.as_deref())?,
                 senses: self.sense_tree(sec.id)?,
-                synonyms: self.synonyms(sec.id)?,
+                synonyms: self.synonyms(sec.id, &hit.word)?,
             });
         }
         Ok(DefinitionEntry {
@@ -656,15 +656,20 @@ impl Pack {
             .collect()
     }
 
-    fn synonyms(&self, section_id: i64) -> Result<Vec<String>, Error> {
+    /// Synonyms of a section, without the headword itself and without
+    /// case-insensitive repeats.
+    fn synonyms(&self, section_id: i64, headword: &str) -> Result<Vec<String>, Error> {
         let words = self
             .conn
             .prepare_cached("SELECT word FROM synonyms WHERE section_id = ?1 ORDER BY rowid")?
             .query_map([section_id], |r| r.get::<_, String>(0))?
             .collect::<Result<Vec<_>, _>>()?;
-        let mut out = Vec::new();
-        extend_unique(&mut out, words);
-        Ok(out)
+        let own = crate::normalize::search_key(headword);
+        let mut seen = std::collections::HashSet::new();
+        Ok(words
+            .into_iter()
+            .filter(|w| crate::normalize::search_key(w) != own && seen.insert(w.to_lowercase()))
+            .collect())
     }
 }
 
