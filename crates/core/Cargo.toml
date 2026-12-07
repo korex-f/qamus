@@ -16,8 +16,8 @@ rusqlite.workspace = true
 ureq.workspace = true
 percent-encoding.workspace = true
 unicode-normalization.workspace = true
-ruzstd = "0.8.2"
-sha2 = "0.11.0"
+ruzstd.workspace = true
+sha2.workspace = true
 
 [lints]
 workspace = true
