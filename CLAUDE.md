@@ -217,7 +217,7 @@ Command: `qamus-pack build --en <file> --fr <file> --out <pack.sqlite> [--name e
   Progress goes through `FnMut(Progress{phase, done, total})`; the CLI prints it on stderr. Names are restricted to `[A-Za-z0-9_-]`.
 - `qamus data list [--json]` (name, version, size, path), `qamus data remove <name>`.
 - Without a pack, `qamus run` shows the REST definition and a notice explaining `qamus data install en-fr`; `--fr` etc. fail with "no offline data installed".
-- Expected size: about 425 MB uncompressed (about 380 MB Kaikki plus about 45 MB Tatoeba) and **about 65–75 MB compressed**, with ±30% uncertainty until the real build (step 6), which will report the actual numbers.
+- **Measured size** (first real build, 2026-12-07: Kaikki 2026.10.30, Tatoeba 2026-12-05): **516 MiB uncompressed, 139 MiB as `.zst`** (`zstd -19 --long=27`). The estimate was 65–75 MB; the real one is about twice that. The largest tables are senses (146 MB) and pos_sections (113 MB): every English lemma keeps its monolingual definition, though only 188k of 849k headwords have translations. Build: 152 s, 552 MB peak RSS; compression: 3.6 min; install: 6.7 s.
 
 ## Building a data pack
 

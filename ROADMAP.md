@@ -12,7 +12,7 @@ Scope: an English↔French contextual bilingual dictionary (Oxford-Hachette styl
 - [x] 3. `crates/pack` (`qamus-pack`) Kaikki importer, tested on trimmed real fixtures (run, courir, maison, course, passer).
 - [x] 4. Tatoeba import and example matching, with tests.
 - [x] 5. CLI: `qamus run` overview, OH renderer, pager, `--fr/--en/--def`, `--about`, `data install|list|remove`, JSON v2.
-- [ ] 6. Real build: download the dumps (about 600 MB), build and measure the en-fr pack, add a manual-dispatch `build-pack.yml` that uploads the Release asset.
+- [x] 6. Real build: download the dumps (about 600 MB), build and measure the en-fr pack, add a manual-dispatch `build-pack.yml` that uploads the Release asset.
 - [ ] 7. README: install, attribution, sizes.
 
 ## Next
