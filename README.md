@@ -1,77 +1,149 @@
 # qamus
 
-A fast English–French dictionary for the Linux terminal, powered by [Wiktionary](https://en.wiktionary.org).
+**qamus** (قاموس, "dictionary") is an English↔French contextual bilingual dictionary for the Linux terminal. It prints Oxford-Hachette-style entries (numbered senses, sense indicators, gender, examples with translations), gives a quick overview of a word at a glance, and works offline with a downloadable data pack. When no pack is installed, definitions still work online through Wiktionary.
 
-- Look up definitions with examples, grouped by language and part of speech.
-- Searches ignore accents and case when needed (`eleve` finds `élève`).
-- Results are cached locally in SQLite, so repeat lookups are instant and recent words still work offline.
-- Stable `--json` output for scripts, launchers and desktop integrations.
+## Example
+
+```
+$ qamus run
+Definition — English
+run  | ɹʌn |
+  intransitive verb  To move swiftly.
+  intransitive verb  To flow.
+Synonyms: gallop, execute, start, tread, ladder
+English → French
+  intransitive verb  (to move quickly on two feet)  courir
+  intransitive verb  (to flow)  s'écouler, couler
+More: --fr  --def
+
+$ qamus run --fr
+run  | ɹʌn |
+A  intransitive verb  prét ran  pp run
+   1  (to move quickly on two feet)  courir;
+      ▸ Tony runs every day. (Tatoeba)
+        Antoine court tous les jours.
+   2  (to flow)  s'écouler, couler;
+      ▸ Your nose is running. (Tatoeba)
+        Ton nez coule.
+   3  (of a machine, to be operating normally)  marcher;
+      ▸ The clock does not run. (Tatoeba)
+        L'horloge ne marche pas.
+   …
+B  noun
+  1  (quick pace)  course f;
+     ▸ I have errands to run. (Tatoeba)
+       J'ai des courses à faire.
+```
+
+And the other direction, an excerpt of `qamus maison --en`:
+
+```
+maison  | mɛ.zɔ̃, me.zɔ̃ |
+A  feminine noun
+  1  house;
+     ▸ La maison est belle. (Tatoeba)
+       The house is beautiful.
+B  adjective
+  1  homemade  invariable;
+```
 
 ## Install
 
-**Arch Linux (AUR)**, once published:
+- **Arch Linux:** a PKGBUILD for `qamus` (source build) is in [packaging/aur/qamus](packaging/aur/qamus). It is a draft and not yet published on the AUR. A `qamus-bin` package is planned.
+- **From source** (Rust 1.85 or newer):
+
+  ```sh
+  cargo install --path crates/cli      # or: cargo build --release
+  ```
+
+Then install the offline data:
 
 ```sh
-yay -S qamus
+qamus data install en-fr
 ```
 
-**From source** (Rust ≥ 1.85):
+This downloads the pack from the GitHub release `packs` ({{ZST_SIZE}} download, {{SQLITE_SIZE}} installed) and verifies its sha256. Use `--from <path|url>` to install from a local file or another URL. `qamus data list` shows installed packs and `qamus data remove en-fr` deletes one.
 
-```sh
-cargo install --locked --path crates/cli
-```
+Where things live:
+
+| What | Where |
+|---|---|
+| Data packs | `$XDG_DATA_HOME/qamus/packs/` (default `~/.local/share/qamus/packs/`) |
+| Online cache | `$XDG_CACHE_HOME/qamus/cache.sqlite3` (default `~/.cache/qamus/`) |
+
+Without a pack, `qamus <word>` still shows definitions fetched from Wiktionary (cached locally), with a notice about `qamus data install en-fr`. Translations need the pack.
 
 ## Usage
 
-```sh
-qamus run                 # overview: definition, synonyms, translation
-qamus run --fr            # full English → French entry (--en, --<code>)
-qamus courir --en         # French → English
-qamus run --def           # full monolingual definition
-qamus course -l fr        # only the French headword
-qamus run --json | jq .   # machine-readable (schema 2)
-qamus data install en-fr  # offline data pack (translations, examples)
-qamus --about             # licences and data credits
-qamus cache stats
+| Command | What it does |
+|---|---|
+| `qamus <word>` | Overview: definition, synonyms and translations at a glance |
+| `qamus <word> --fr` / `--en` | Full bilingual entry into that language (same as `--to <code>`) |
+| `qamus <word> --def` | Full monolingual definition (pack, else Wiktionary online) |
+| `-l`, `--lang <code>` | Restrict the language of the headword |
+| `--json` | Machine-readable output (see below) |
+| `--no-pager` | Never use a pager |
+| `--color auto\|always\|never` | Colour control |
+| `--refresh` | Ignore the online cache and refetch (online definitions only) |
+| `--about` | Version, licences, installed data, credits and paths |
+| `qamus data install\|list\|remove` | Manage data packs (`list` takes `--json`) |
+| `qamus cache stats\|clear` | Inspect or clear the online cache (`stats` takes `--json`) |
+
+Inflected forms are found too (`qamus ran --fr` gives the entry for "run"), and accents are optional (`eleve` finds `élève`). A word that exists in both languages, such as `course`, shows one block per language.
+
+On a terminal, long output goes through `$PAGER` (default `less -FRX`, which exits at once when the text fits one screen). Colour follows `NO_COLOR` and `--color`. Piped output is plain text and is never paged.
+
+## JSON output
+
+`--json` is a stable contract (schema 2) meant for scripts, launchers such as Walker, and other front-ends. Every result carries `schema` and `query`, and the CLI adds `found`:
+
+```json
+{
+  "schema": 2,
+  "found": true,
+  "query": "maison",
+  "headword": "maison",
+  "source_lang": "fr",
+  "target_lang": "en",
+  "match": "exact",
+  "sections": [
+    { "pos": "noun", "pos_label": "feminine noun",
+      "senses": [ { "translations": [ { "word": "house" } ], "origin": "gloss" } ] }
+  ]
+}
 ```
 
-Without a data pack, `qamus <word>` shows the English Wiktionary definition (online) and explains how to install the pack. Output goes through `$PAGER` (default `less -FRX`) on a terminal; use `--no-pager` to disable.
+(abridged: real output also has `pronunciations`, `forms`, `examples`, `pack` and more). Exit codes: `0` found, `1` not found (`{"schema":2,"found":false,"query":…}`), `2` error (`{"schema":2,"found":false,"error":{"kind","message"}}` on stdout). Optional fields may be added at any time; renaming, removing or retyping a field bumps `schema`. The full contract is in [CLAUDE.md](CLAUDE.md#json-contract-v2).
 
-Exit status: `0` found, `1` not found, `2` error (offline, rate limited, …).
+## How entries are built, and the limits
 
-Options: `--color auto|always|never`, `--no-pager`, `--json`, `--refresh`.
+- Data comes from Wiktionary (via Kaikki/Wiktextract) for words and translations, and from Tatoeba for example sentences.
+- Senses marked "(from French entry)" are derived from French glosses: a French word whose English gloss is your word is offered as a translation.
+- Tatoeba examples are matched by words, not by sense, so some land under the wrong sense.
+- Collocates shown in `[brackets]` are an experimental heuristic read from English glosses.
+- Coverage is uneven: Wiktionary has far fewer translations than senses ("run" has 112 senses and only a dozen French translations).
+- The pack keeps only words that have translations. Other words fall back to online Wiktionary definitions.
 
-### JSON
+`origin` and `matched` in the JSON mark every derived item. Details are in [CLAUDE.md](CLAUDE.md).
 
-`--json` prints a versioned contract (`"schema": 2`) that integrations can rely on. Errors are JSON too when `--json` is set. The field list is in [CLAUDE.md](CLAUDE.md#json-contract-v2).
-
-## Where the data comes from
-
-All dictionary content comes from the English Wiktionary. Definitions use the REST API. That has two consequences:
-
-- Definitions are in **English**: `maison` → "house". The French entries effectively work as FR→EN.
-- Wiktionary content is licensed **CC BY-SA 4.0**. qamus shows the source on every result.
-
-qamus identifies itself with a descriptive User-Agent, caches aggressively (30 days for hits, 1 day for misses), and never retries in a loop.
-
-Offline data packs (Kaikki.org), a TUI, a GTK app and Omarchy/Hyprland/Walker integration are planned; see [ROADMAP.md](ROADMAP.md).
-
-## Cache
-
-Results are stored in `$XDG_CACHE_HOME/qamus/cache.sqlite3`, which defaults to `~/.cache/qamus/`. Use `qamus cache stats` to inspect it and `qamus cache clear` to wipe it.
-
-## Development
+## Building the data pack (maintainers)
 
 ```sh
-cargo test --workspace                               # offline, fixture-based
-cargo test -p qamus-core --test live -- --ignored    # hits Wiktionary
-cargo clippy --workspace --all-targets -- -D warnings
+scripts/build-pack.sh [WORK_DIR]
 ```
 
-The architecture, schema and conventions are described in [CLAUDE.md](CLAUDE.md).
+It downloads the Kaikki and Tatoeba dumps (about 600 MB), builds the pack with `qamus-pack` and writes the `.zst`, checksum, manifest and notices. It needs curl, bzip2, zstd and cargo, and takes a few minutes of CPU time. The manual GitHub workflow `.github/workflows/build-pack.yml` runs the same script and publishes the assets to the `packs` release.
 
-## License
+## Licence and attribution
 
-Licensed under either of [Apache License, Version 2.0](LICENSE-APACHE) or [MIT license](LICENSE-MIT), at your option.
+This is not legal advice.
 
-Unless you explicitly state otherwise, any contribution intentionally submitted for inclusion in this work, as defined in the Apache-2.0 license, shall be dual licensed as above, without any additional terms or conditions.
+- **Code:** MIT OR Apache-2.0 ([LICENSE-MIT](LICENSE-MIT), [LICENSE-APACHE](LICENSE-APACHE)).
+- **Data pack:** a separate download under **CC BY-SA 4.0**. It derives from [Wiktionary](https://en.wiktionary.org) (thanks to its contributors), extracted with Wiktextract and published by [Kaikki](https://kaikki.org). The pack is never embedded in the binary.
+- **Citation:** Tatu Ylonen, "Wiktextract: Wiktionary as Machine-Readable Structured Data", Proceedings of the 13th Conference on Language Resources and Evaluation (LREC 2022), pp. 1317–1325, https://kaikki.org.
+- **Example sentences** come from [Tatoeba](https://tatoeba.org) under **CC BY 2.0 FR**. The author of each sentence is kept in the pack and shown in `--json` and `qamus --about`.
+- **Online fallback:** definitions fetched from the Wiktionary REST API are CC BY-SA 4.0 too.
+
+## Roadmap
+
+See [ROADMAP.md](ROADMAP.md): a TUI, Omarchy/Walker integration, a GTK app and more languages (Arabic first).

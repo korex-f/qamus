@@ -13,7 +13,7 @@ Scope: an English↔French contextual bilingual dictionary (Oxford-Hachette styl
 - [x] 4. Tatoeba import and example matching, with tests.
 - [x] 5. CLI: `qamus run` overview, OH renderer, pager, `--fr/--en/--def`, `--about`, `data install|list|remove`, JSON v2.
 - [x] 6. Real build: download the dumps (about 600 MB), build and measure the en-fr pack, add a manual-dispatch `build-pack.yml` that uploads the Release asset.
-- [ ] 7. README: install, attribution, sizes.
+- [x] 7. README: install, attribution, sizes.
 
 ## Next
 - TUI (ratatui): `qamus tui` (or bare `qamus`), with search, results and history panes. History and favourites tables are shared later with the GTK app. Prefix search and autocomplete (FTS5).
