@@ -1,0 +1,69 @@
+use std::path::PathBuf;
+
+use anyhow::Result;
+use clap::{Parser, Subcommand};
+use qamus_pack::{BuildOptions, build};
+
+#[derive(Parser)]
+#[command(
+    name = "qamus-pack",
+    version,
+    about = "Build qamus data packs from Kaikki dumps"
+)]
+struct Cli {
+    #[command(subcommand)]
+    cmd: Cmd,
+}
+
+#[derive(Subcommand)]
+enum Cmd {
+    /// Build an en-fr pack from Kaikki English and French dumps (.jsonl or .jsonl.gz).
+    Build {
+        /// Kaikki English dump.
+        #[arg(long)]
+        en: PathBuf,
+        /// Kaikki French dump.
+        #[arg(long)]
+        fr: PathBuf,
+        /// Output pack (overwritten).
+        #[arg(long)]
+        out: PathBuf,
+        #[arg(long, default_value = "en-fr")]
+        name: String,
+        /// Kaikki dump date, recorded in pack_meta.
+        #[arg(long, default_value = "dev")]
+        version: String,
+        /// Skip the experimental collocate heuristic.
+        #[arg(long)]
+        no_collocates: bool,
+        /// Read at most N lines per input.
+        #[arg(long)]
+        limit: Option<usize>,
+    },
+}
+
+fn main() -> Result<()> {
+    match Cli::parse().cmd {
+        Cmd::Build {
+            en,
+            fr,
+            out,
+            name,
+            version,
+            no_collocates,
+            limit,
+        } => {
+            let stats = build(&BuildOptions {
+                en,
+                fr,
+                out,
+                name,
+                version,
+                collocates: !no_collocates,
+                limit,
+            })?;
+            print!("{stats}");
+        }
+    }
+    Ok(())
+}

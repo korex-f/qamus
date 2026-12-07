@@ -1,0 +1,26 @@
+[package]
+name = "qamus-pack"
+description = "Builds the qamus en-fr data pack from Kaikki dumps (maintainer tool, not shipped)"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+authors.workspace = true
+publish = false
+
+[[bin]]
+name = "qamus-pack"
+path = "src/main.rs"
+
+[dependencies]
+qamus-core.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+rusqlite.workspace = true
+clap.workspace = true
+anyhow.workspace = true
+flate2.workspace = true
+
+[lints]
+workspace = true
