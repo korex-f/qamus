@@ -18,6 +18,7 @@ pub mod cache;
 pub mod dictionary;
 pub mod entry;
 pub mod html;
+pub mod install;
 pub mod model;
 pub mod normalize;
 pub mod pack;
@@ -27,6 +28,9 @@ pub mod source;
 pub use cache::{Cache, Stats, Ttl};
 pub use dictionary::{Dictionary, LookupOptions, candidates};
 pub use entry::*;
+pub use install::{
+    InstallSource, InstalledPack, MANIFEST_URL, Phase, Progress, install, list, remove,
+};
 pub use model::*;
 pub use pack::{Hit, LanguageInfo, PACK_SCHEMA_SQL, PACK_SCHEMA_VERSION, Pack};
 pub use source::{Source, SourceError, SourceKind, WiktionarySource};
@@ -53,6 +57,10 @@ pub enum Error {
     PackSchema { found: u32, supported: u32 },
     #[error("pack holds malformed data: {0}")]
     PackData(String),
+    #[error("install failed: {0}")]
+    Install(String),
+    #[error("checksum mismatch: expected sha256 {expected}, got {actual}")]
+    Checksum { expected: String, actual: String },
     #[error("no data pack installed; install one (for example en-fr) to use this command")]
     NoPack,
 }

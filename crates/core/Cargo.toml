@@ -16,6 +16,11 @@ rusqlite.workspace = true
 ureq.workspace = true
 percent-encoding.workspace = true
 unicode-normalization.workspace = true
+ruzstd = "0.8.2"
+sha2 = "0.11.0"
 
 [lints]
 workspace = true
+
+[dev-dependencies]
+tempfile = "3.27.0"
