@@ -46,6 +46,10 @@ enum Cmd {
         /// Tatoeba export date, recorded in pack_meta.
         #[arg(long, default_value = "unknown")]
         tatoeba_date: String,
+        /// Translation words in more than this fraction of a language's linked
+        /// Tatoeba sentences are too frequent to count as match evidence.
+        #[arg(long, default_value_t = 0.01)]
+        tatoeba_max_df: f64,
     },
 }
 
@@ -61,6 +65,7 @@ fn main() -> Result<()> {
             limit,
             tatoeba_dir,
             tatoeba_date,
+            tatoeba_max_df,
         } => {
             let stats = build(&BuildOptions {
                 en,
@@ -72,6 +77,7 @@ fn main() -> Result<()> {
                 limit,
                 tatoeba_dir,
                 tatoeba_date,
+                tatoeba_max_df,
             })?;
             print!("{stats}");
         }

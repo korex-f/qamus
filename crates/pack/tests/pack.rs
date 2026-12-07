@@ -45,6 +45,8 @@ fn built_with(tag: &str, collocates: bool, tatoeba: Option<PathBuf>) -> Built {
         limit: None,
         tatoeba_dir: tatoeba,
         tatoeba_date: "2026-12-05".into(),
+        // The fixture is tiny: every word would exceed 1%, so disable the cutoff.
+        tatoeba_max_df: 1.0,
     })
     .unwrap();
     Built {

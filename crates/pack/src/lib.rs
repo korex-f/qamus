@@ -50,6 +50,9 @@ pub struct BuildOptions {
     pub tatoeba_dir: Option<PathBuf>,
     /// Tatoeba export date, recorded in `pack_meta`.
     pub tatoeba_date: String,
+    /// Translation words in more than this fraction of the linked sentences of
+    /// their language are not match evidence (0.01 is the CLI default).
+    pub tatoeba_max_df: f64,
 }
 
 #[derive(Debug, Default)]
@@ -247,7 +250,7 @@ pub fn build(opts: &BuildOptions) -> Result<Stats> {
 
     // Pass 3: Tatoeba, reading the lexicon from the pack being built.
     if let Some(dir) = &opts.tatoeba_dir {
-        stats.tatoeba = Some(tatoeba::run(&db, dir)?);
+        stats.tatoeba = Some(tatoeba::run(&db, dir, opts.tatoeba_max_df)?);
     }
 
     // Metadata.

@@ -40,6 +40,38 @@ pub struct TatoebaStats {
     /// Inserted rows whose text is English / French.
     pub inserted_en_text: u64,
     pub inserted_fr_text: u64,
+    /// Document-frequency cutoff, per language of the sentences.
+    pub df_en: DfStats,
+    pub df_fr: DfStats,
+}
+
+/// Translation words dropped as match evidence because their headword is in
+/// more than the allowed share of the linked sentences.
+#[derive(Debug, Default, Clone)]
+pub struct DfStats {
+    /// Linked (kept) sentences of this language.
+    pub sentences: u32,
+    /// Largest df still accepted: a word with a higher df is excluded.
+    pub limit: u32,
+    /// Distinct excluded translation words written in this language.
+    pub excluded: usize,
+    /// The 15 excluded words with the highest df, `(word, df)`.
+    pub top: Vec<(String, u32)>,
+}
+
+impl DfStats {
+    fn fmt_into(&self, f: &mut std::fmt::Formatter<'_>, lang: &str) -> std::fmt::Result {
+        writeln!(
+            f,
+            "tatoeba: df cutoff {lang}: {} linked sentences, translation words in more than {} excluded ({} words)",
+            self.sentences, self.limit, self.excluded
+        )?;
+        if !self.top.is_empty() {
+            let top: Vec<String> = self.top.iter().map(|(w, n)| format!("{w} {n}")).collect();
+            writeln!(f, "tatoeba:   top excluded {lang}: {}", top.join(", "))?;
+        }
+        Ok(())
+    }
 }
 
 impl std::fmt::Display for TatoebaStats {
@@ -62,7 +94,9 @@ impl std::fmt::Display for TatoebaStats {
             self.inserted_headword,
             self.inserted_en_text,
             self.inserted_fr_text
-        )
+        )?;
+        self.df_en.fmt_into(f, "EN")?;
+        self.df_fr.fmt_into(f, "FR")
     }
 }
 
@@ -164,6 +198,69 @@ struct Target {
     translation_id: i64,
     section_id: i64,
     pattern: Pattern,
+    /// Too frequent to count as evidence (see [`Freq`]).
+    excluded: bool,
+}
+
+/// Document frequencies of one language over its linked sentences: how many
+/// sentences contain each headword (or form of it), counted once per sentence.
+#[derive(Debug, Default)]
+struct Freq {
+    hid: HashMap<i64, u32>,
+    /// Same for raw lookup keys, for words without a headword in the pack.
+    key: HashMap<String, u32>,
+    sentences: u32,
+    /// A word with a higher df is too frequent to be evidence.
+    limit: u32,
+}
+
+impl Freq {
+    fn count<'a>(
+        texts: impl Iterator<Item = &'a str>,
+        lang: Lang,
+        lex: &Lexicon,
+        max_df: f64,
+    ) -> Freq {
+        let mut f = Freq::default();
+        for text in texts {
+            let side = Side::new(text, lang, lex);
+            f.sentences += 1;
+            for h in &side.hids {
+                *f.hid.entry(*h).or_default() += 1;
+            }
+            for k in &side.keys {
+                *f.key.entry(k.clone()).or_default() += 1;
+            }
+        }
+        f.limit = (f64::from(f.sentences) * max_df).floor() as u32;
+        f
+    }
+
+    /// df of one token: its most frequent headword, or the token itself when
+    /// it has no headword in the lexicon.
+    fn token_df(&self, token: &str, lex: &Lexicon) -> u32 {
+        match lex.get(token) {
+            Some(v) if !v.is_empty() => v
+                .iter()
+                .map(|e| self.hid.get(&e.0).copied().unwrap_or(0))
+                .max()
+                .unwrap_or(0),
+            _ => self.key.get(token).copied().unwrap_or(0),
+        }
+    }
+
+    /// df of a translation pattern. A phrase counts as frequent only when
+    /// every one of its words is, so it takes the lowest word df.
+    fn pattern_df(&self, p: &Pattern, lex: &Lexicon) -> u32 {
+        match p {
+            Pattern::Word { norm, .. } => self.token_df(norm, lex),
+            Pattern::Phrase(s) => s
+                .split_whitespace()
+                .map(|w| self.token_df(w, lex))
+                .min()
+                .unwrap_or(0),
+        }
+    }
 }
 
 /// A sentence prepared for matching.
@@ -312,6 +409,15 @@ fn pattern_for(word: &str, lang: Lang, lex: &Lexicon) -> Option<Pattern> {
 #[derive(Default)]
 struct Targets {
     by_head: HashMap<i64, Vec<Target>>,
+    /// Distinct translation words excluded by the df cutoff, with their df.
+    excluded: HashMap<String, u32>,
+}
+
+fn pattern_id(p: &Pattern) -> &str {
+    match p {
+        Pattern::Word { norm, .. } => norm.as_str(),
+        Pattern::Phrase(p) => p.trim(),
+    }
 }
 
 impl Targets {
@@ -321,6 +427,7 @@ impl Targets {
         target_lang: &str,
         target: Lang,
         target_lex: &Lexicon,
+        freq: &Freq,
         source_heads: &HashSet<i64>,
     ) -> Result<Targets> {
         let sql = format!(
@@ -329,6 +436,7 @@ impl Targets {
              WHERE t.target_lang = ?1 AND {origin_filter} ORDER BY s.headword_id, s.ord, t.id"
         );
         let mut by_head: HashMap<i64, Vec<Target>> = HashMap::new();
+        let mut excluded: HashMap<String, u32> = HashMap::new();
         let mut st = db.conn.prepare(&sql)?;
         let rows = st.query_map([target_lang], |r| {
             Ok((
@@ -344,14 +452,34 @@ impl Targets {
                 continue;
             }
             if let Some(pattern) = pattern_for(&word, target, target_lex) {
+                let df = freq.pattern_df(&pattern, target_lex);
+                let too_frequent = df > freq.limit;
+                if too_frequent {
+                    excluded.insert(pattern_id(&pattern).to_owned(), df);
+                }
                 by_head.entry(hid).or_default().push(Target {
                     translation_id,
                     section_id,
                     pattern,
+                    excluded: too_frequent,
                 });
             }
         }
-        Ok(Targets { by_head })
+        Ok(Targets { by_head, excluded })
+    }
+
+    fn df_stats(&self, freq: &Freq) -> DfStats {
+        let mut top: Vec<(String, u32)> =
+            self.excluded.iter().map(|(w, n)| (w.clone(), *n)).collect();
+        top.sort_by(|a, b| b.1.cmp(&a.1).then_with(|| a.0.cmp(&b.0)));
+        let excluded = top.len();
+        top.truncate(15);
+        DfStats {
+            sentences: freq.sentences,
+            limit: freq.limit,
+            excluded,
+            top,
+        }
     }
 }
 
@@ -434,14 +562,11 @@ fn attach(
     let mut seen_norms: Vec<&str> = Vec::new();
     let mut matched = false;
     for t in targets {
-        if !other.matches(&t.pattern) {
+        if t.excluded || !other.matches(&t.pattern) {
             continue;
         }
         // One row per distinct translation word and pair.
-        let id = match &t.pattern {
-            Pattern::Word { norm, .. } => norm.as_str(),
-            Pattern::Phrase(p) => p.as_str(),
-        };
+        let id = pattern_id(&t.pattern);
         if seen_norms.contains(&id) {
             continue;
         }
@@ -464,7 +589,7 @@ fn attach(
 }
 
 /// Run the pass: read the three TSVs from `dir` and insert the pairs.
-pub fn run(db: &Db, dir: &Path) -> Result<TatoebaStats> {
+pub fn run(db: &Db, dir: &Path, max_df: f64) -> Result<TatoebaStats> {
     let mut stats = TatoebaStats::default();
     let links = load_links(&dir.join("eng-fra_links.tsv"))?;
     stats.pairs_read = links.len() as u64;
@@ -476,20 +601,55 @@ pub fn run(db: &Db, dir: &Path) -> Result<TatoebaStats> {
 
     let (en_lex, en_heads) = load_lexicon(db, "en", "fr")?;
     let (fr_lex, fr_heads) = load_lexicon(db, "fr", "en")?;
-    let en_targets = Targets::load(db, "1", "fr", Lang::Fr, &fr_lex, &en_heads)?;
-    let fr_targets = Targets::load(db, "t.origin = 'gloss'", "en", Lang::En, &en_lex, &fr_heads)?;
 
-    let mut buckets: HashMap<Key, Bucket> = HashMap::new();
+    // Keep the usable pairs, then count document frequencies over the
+    // distinct sentences they link.
+    let mut kept: Vec<(u64, u64)> = Vec::with_capacity(links.len());
     for (eid, fid) in links {
         let (Some(e), Some(f)) = (eng.get(&eid), fra.get(&fid)) else {
             stats.pairs_unresolved += 1;
             continue;
         };
-        let (elen, flen) = (e.0.chars().count(), f.0.chars().count());
-        if elen > MAX_CHARS || flen > MAX_CHARS {
+        if e.0.chars().count() > MAX_CHARS || f.0.chars().count() > MAX_CHARS {
             stats.pairs_too_long += 1;
             continue;
         }
+        kept.push((eid, fid));
+    }
+    let kept_en: HashSet<u64> = kept.iter().map(|p| p.0).collect();
+    let kept_fr: HashSet<u64> = kept.iter().map(|p| p.1).collect();
+    let en_freq = Freq::count(
+        kept_en.iter().map(|id| eng[id].0.as_str()),
+        Lang::En,
+        &en_lex,
+        max_df,
+    );
+    let fr_freq = Freq::count(
+        kept_fr.iter().map(|id| fra[id].0.as_str()),
+        Lang::Fr,
+        &fr_lex,
+        max_df,
+    );
+    drop((kept_en, kept_fr));
+
+    // English headwords' French translation words are judged by French df.
+    let en_targets = Targets::load(db, "1", "fr", Lang::Fr, &fr_lex, &fr_freq, &en_heads)?;
+    let fr_targets = Targets::load(
+        db,
+        "t.origin = 'gloss'",
+        "en",
+        Lang::En,
+        &en_lex,
+        &en_freq,
+        &fr_heads,
+    )?;
+    stats.df_fr = en_targets.df_stats(&fr_freq);
+    stats.df_en = fr_targets.df_stats(&en_freq);
+
+    let mut buckets: HashMap<Key, Bucket> = HashMap::new();
+    for (eid, fid) in kept {
+        let (e, f) = (&eng[&eid], &fra[&fid]);
+        let (elen, flen) = (e.0.chars().count(), f.0.chars().count());
         let es = Side::new(&e.0, Lang::En, &en_lex);
         let fs = Side::new(&f.0, Lang::Fr, &fr_lex);
         let (mut any_tr, mut any_hw) = (false, false);
@@ -684,5 +844,78 @@ mod tests {
         let se = pattern_for("se passer", Lang::Fr, &lex).unwrap();
         assert!(matches!(&se, Pattern::Word { norm, .. } if norm == "passer"));
         assert!(pattern_for("(of a vessel)", Lang::En, &lex).is_none());
+    }
+
+    #[test]
+    fn document_frequency_cutoff_excludes_frequent_words() {
+        // "de" (1) in 6 of 10 sentences, "chat" (2) in 1, "etre" (3) via the form "est" in 5.
+        let lex = Lexicon::from([
+            ("de".to_owned(), vec![(1, true)]),
+            ("chat".to_owned(), vec![(2, true)]),
+            ("etre".to_owned(), vec![(3, true)]),
+            ("est".to_owned(), vec![(3, false)]),
+        ]);
+        let texts = [
+            "Le chat de Paul.",
+            "De rien, de rien, de rien.",
+            "Il est de Lyon.",
+            "Elle est de Nice.",
+            "Il est la.",
+            "Elle est ici.",
+            "Il est la, de nouveau.",
+            "Bonjour.",
+            "Salut.",
+            "Merci beaucoup.",
+        ];
+        // 30% of 10 sentences: a word in more than 3 is too frequent.
+        let f = Freq::count(texts.iter().copied(), Lang::Fr, &lex, 0.3);
+        assert_eq!((f.sentences, f.limit), (10, 3));
+        // Counted once per sentence, forms count for their headword.
+        assert_eq!(f.hid[&1], 5);
+        assert_eq!(f.hid[&2], 1);
+        assert_eq!(f.hid[&3], 5);
+        // Words without a headword fall back to the token itself.
+        assert_eq!(f.key["bonjour"], 1);
+        let df = |w: &str| f.pattern_df(&pattern_for(w, Lang::Fr, &lex).unwrap(), &lex);
+        assert!(df("de") > f.limit && df("etre") > f.limit);
+        assert!(df("chat") <= f.limit && df("bonjour") <= f.limit);
+        // A phrase is excluded only when every word is frequent.
+        assert!(df("de etre") > f.limit);
+        assert!(df("de chat") <= f.limit);
+        // The cutoff off (1.0) excludes nothing.
+        let all = Freq::count(texts.iter().copied(), Lang::Fr, &lex, 1.0);
+        assert!(all.pattern_df(&pattern_for("de", Lang::Fr, &lex).unwrap(), &lex) <= all.limit);
+    }
+
+    #[test]
+    fn excluded_targets_fall_back_to_headword_only() {
+        let lex = Lexicon::from([("de".to_owned(), vec![(1, true)])]);
+        let pattern = pattern_for("de", Lang::Fr, &lex).unwrap();
+        let ts = [Target {
+            translation_id: 5,
+            section_id: 9,
+            pattern,
+            excluded: true,
+        }];
+        let other = Side::new("Je suis fou de vous.", Lang::Fr, &lex);
+        let cand = Cand {
+            pref: preference(30),
+            eng: 1,
+            fra: 2,
+        };
+        let mut buckets = HashMap::new();
+        let r = attach(&mut buckets, 0, 7, true, &ts, &other, &cand);
+        assert_eq!(r, (false, true));
+        assert!(buckets.contains_key(&(0, 1, 7)) && !buckets.contains_key(&(0, 0, 5)));
+        // Not excluded: the same pair attaches to the translation.
+        let ts = [Target {
+            excluded: false,
+            ..ts.into_iter().next().unwrap()
+        }];
+        let mut buckets = HashMap::new();
+        assert_eq!(
+            attach(&mut buckets, 0, 7, true, &ts, &other, &cand),
+            (true, false)
+        );
     }
 }
