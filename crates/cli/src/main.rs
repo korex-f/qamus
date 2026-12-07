@@ -3,11 +3,12 @@
 
 mod render;
 
+use std::ffi::OsString;
 use std::io::Write;
 use std::process::ExitCode;
 
 use anyhow::Context;
-use clap::{Args, Parser, Subcommand, ValueEnum};
+use clap::{Args, CommandFactory, Parser, Subcommand, ValueEnum};
 use qamus_core::{
     Cache, Dictionary, Error, JSON_SCHEMA_VERSION, Lang, LookupOptions, SourceError,
     TranslateOptions, WiktionarySource,
@@ -30,16 +31,11 @@ Exit status: 0 found, 1 not found, 2 error.";
     name = "qamus",
     version,
     about = "English · French · Arabic dictionary for the terminal (data: Wiktionary)",
-    args_conflicts_with_subcommands = true,
     after_help = EXAMPLES
 )]
 struct Cli {
     #[command(subcommand)]
     command: Option<Command>,
-
-    /// `qamus <word>` is shorthand for `qamus lookup <word>`.
-    #[command(flatten)]
-    lookup: LookupArgs,
 
     #[command(flatten)]
     global: GlobalArgs,
@@ -159,12 +155,53 @@ enum CacheAction {
     Clear,
 }
 
+/// Names and aliases of every subcommand, plus clap's built-in `help`.
+fn subcommand_names() -> Vec<String> {
+    let mut names = vec!["help".to_string()];
+    for sub in Cli::command().get_subcommands() {
+        names.push(sub.get_name().to_string());
+        names.extend(sub.get_all_aliases().map(str::to_string));
+    }
+    names
+}
+
+fn normalized_env_args() -> Vec<OsString> {
+    let mut args = std::env::args_os();
+    let mut out: Vec<OsString> = args.next().into_iter().collect();
+    out.extend(normalize_args(args.collect(), &subcommand_names()));
+    out
+}
+
+/// Makes `qamus <word>` shorthand for `qamus lookup <word>` regardless of
+/// where global flags sit. `args` excludes the program name. The first
+/// argument that is not a global flag (or its value) decides: if it is not a
+/// subcommand, help or version flag, `lookup` is inserted before it.
+fn normalize_args(mut args: Vec<OsString>, subcommands: &[String]) -> Vec<OsString> {
+    let mut i = 0;
+    while i < args.len() {
+        let a = args[i].to_string_lossy();
+        if a == "--color" {
+            i += 2;
+        } else if a == "--no-bidi" || a.starts_with("--color=") {
+            i += 1;
+        } else {
+            let known = matches!(&*a, "-h" | "--help" | "-V" | "--version")
+                || subcommands.iter().any(|s| s.as_str() == &*a);
+            if !known {
+                args.insert(i, OsString::from("lookup"));
+            }
+            return args;
+        }
+    }
+    args
+}
+
 const FOUND: u8 = 0;
 const NOT_FOUND: u8 = 1;
 const FAILURE: u8 = 2;
 
 fn main() -> ExitCode {
-    let cli = Cli::parse();
+    let cli = Cli::parse_from(normalized_env_args());
     match cli.global.color {
         ColorWhen::Auto => {}
         ColorWhen::Always => anstream::ColorChoice::Always.write_global(),
@@ -178,11 +215,7 @@ fn main() -> ExitCode {
         Some(Command::Lookup(args)) => (args.common.json, lookup(args, &renderer)),
         Some(Command::Translate(args)) => (args.common.json, translate(args, &renderer)),
         Some(Command::Cache { action }) => (false, cache(action, &renderer)),
-        None if !cli.lookup.words.is_empty() => {
-            (cli.lookup.common.json, lookup(cli.lookup, &renderer))
-        }
         None => {
-            use clap::CommandFactory;
             let _ = Cli::command().print_help();
             return ExitCode::from(FAILURE);
         }
@@ -333,4 +366,54 @@ fn print_json_error(err: &anyhow::Error) {
         "error": { "kind": kind, "message": format!("{err:#}") }
     });
     println!("{v}");
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn run(args: &[&str]) -> Vec<String> {
+        let subs: Vec<String> = ["help", "lookup", "translate", "tr", "cache"]
+            .map(String::from)
+            .into();
+        normalize_args(args.iter().map(OsString::from).collect(), &subs)
+            .into_iter()
+            .map(|a| a.to_string_lossy().into_owned())
+            .collect()
+    }
+
+    #[test]
+    fn global_flag_before_subcommand() {
+        assert_eq!(
+            run(&["--color", "never", "tr", "run"]),
+            ["--color", "never", "tr", "run"]
+        );
+        assert_eq!(
+            run(&["--no-bidi", "cache", "stats"]),
+            ["--no-bidi", "cache", "stats"]
+        );
+    }
+
+    #[test]
+    fn shorthand_inserts_lookup() {
+        assert_eq!(run(&["maison"]), ["lookup", "maison"]);
+        assert_eq!(run(&["ice", "cream"]), ["lookup", "ice", "cream"]);
+        assert_eq!(
+            run(&["--color=never", "maison", "-l", "fr"]),
+            ["--color=never", "lookup", "maison", "-l", "fr"]
+        );
+        assert_eq!(run(&["--no-bidi", "كتاب"]), ["--no-bidi", "lookup", "كتاب"]);
+    }
+
+    #[test]
+    fn empty_and_help_untouched() {
+        assert!(run(&[]).is_empty());
+        assert_eq!(run(&["--help"]), ["--help"]);
+        assert_eq!(run(&["--color", "never", "-V"]), ["--color", "never", "-V"]);
+    }
+
+    #[test]
+    fn explicit_lookup_keeps_colliding_word() {
+        assert_eq!(run(&["lookup", "cache"]), ["lookup", "cache"]);
+    }
 }
