@@ -14,3 +14,7 @@ Everything else is real.
 ## Per-word pages vs the big file (French)
 
 Compared on the French per-word pages and `fr_prefix50M.jsonl`: `word`, `pos`, `lang_code`, `head_templates[].expansion`, `forms[]` (`form`, `tags`, `source`), `sounds[].ipa/tags`, and `senses[]` (`glosses`, `tags`, `raw_tags`, `topics`, `qualifier`, `examples[]`) have the same shape. The big file adds `senses[].id`, `head_nr` on forms and senses, sense-level `translations`/`synonyms` with `_dis1`, `senses[].senseid` and `info_templates`; none of those matter for French. In the per-word pages an example carries both `english` and `translation` (equal); in the big file some carry only `translation`, so the importer reads either.
+
+## Tatoeba (`tatoeba/`)
+
+Real rows of the 2026-12-05 Tatoeba exports (CC BY 2.0 FR, authors kept as exported; `\N` authors are real). 50 pairs picked at random from the full links file: ten run/courir pairs, four run/passer, twelve run with no matching French translation in the fixtures, eight courir without "run", six maison/house, four passer, four unrelated and two pairs over 200 characters (skipped by the importer). Files are the decompressed `eng-fra_links.tsv`, `eng_sentences_detailed.tsv` and `fra_sentences_detailed.tsv`, subsets only.

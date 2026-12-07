@@ -10,7 +10,7 @@ Scope: an English↔French contextual bilingual dictionary (Oxford-Hachette styl
 - [x] 1. Core refactor: `LangCode`, generic normalization, remove the Arabic, bidi, `--fold` and wikitext code, slim the REST cache (migrations restart at 0001).
 - [x] 2. Pack schema, models and reader: `BilingualEntry` / `Overview` assembly from SQLite, tested on a tiny hand-built pack.
 - [x] 3. `crates/pack` (`qamus-pack`) Kaikki importer, tested on trimmed real fixtures (run, courir, maison, course, passer).
-- [ ] 4. Tatoeba import and example matching, with tests.
+- [x] 4. Tatoeba import and example matching, with tests.
 - [ ] 5. CLI: `qamus run` overview, OH renderer, pager, `--fr/--en/--def`, `--about`, `data install|list|remove`, JSON v2.
 - [ ] 6. Real build: download the dumps (about 600 MB), build and measure the en-fr pack, add a manual-dispatch `build-pack.yml` that uploads the Release asset.
 - [ ] 7. README: install, attribution, sizes.
