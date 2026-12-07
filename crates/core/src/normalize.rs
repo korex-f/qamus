@@ -48,6 +48,44 @@ pub fn clean_query(s: &str) -> String {
     s.split_whitespace().collect::<Vec<_>>().join(" ")
 }
 
+/// Spellings that fold to the same form as `s`, for searching an index that
+/// stores canonical spellings (like Wiktionary titles). Covers the usual
+/// positions: initial alef (ا → أ/إ/آ), final ha (ه → ة), final ya (ي → ى).
+/// Includes `fold_arabic(s)` itself. At most 8 variants.
+pub fn fold_variants(s: &str) -> Vec<String> {
+    let base = fold_arabic(s);
+    let chars: Vec<char> = base.chars().collect();
+    let Some((&first, _)) = chars.split_first() else {
+        return Vec::new();
+    };
+    let firsts: &[char] = if first == 'ا' {
+        &['ا', 'أ', 'إ', 'آ']
+    } else {
+        &[first]
+    };
+    let last = *chars.last().expect("non-empty");
+    let lasts: &[char] = match last {
+        'ه' if chars.len() > 1 => &['ه', 'ة'],
+        'ي' if chars.len() > 1 => &['ي', 'ى'],
+        _ => &[last],
+    };
+    let mut out = Vec::new();
+    for &f in firsts {
+        for &l in lasts {
+            let mut v = chars.clone();
+            v[0] = f;
+            if v.len() > 1 {
+                *v.last_mut().expect("non-empty") = l;
+            }
+            let v: String = v.into_iter().collect();
+            if !out.contains(&v) {
+                out.push(v);
+            }
+        }
+    }
+    out
+}
+
 /// The diacritic- and case-insensitive key stored in `word_norm` columns.
 pub fn search_key(s: &str) -> String {
     strip_arabic_marks(&clean_query(s)).to_lowercase()
@@ -86,6 +124,18 @@ mod tests {
         assert_eq!(fold_arabic("آية"), "ايه");
         assert_eq!(fold_arabic("مستشفى"), "مستشفي");
         assert_eq!(fold_arabic("مدرسة"), "مدرسه");
+    }
+
+    #[test]
+    fn fold_variants_cover_common_positions() {
+        let v = fold_variants("مدرسه");
+        assert!(v.contains(&"مدرسة".to_string()), "{v:?}");
+        let v = fold_variants("اسلام");
+        assert!(v.contains(&"إسلام".to_string()), "{v:?}");
+        let v = fold_variants("مستشفي");
+        assert!(v.contains(&"مستشفى".to_string()), "{v:?}");
+        assert!(fold_variants("ابي").len() <= 8);
+        assert_eq!(fold_variants("maison"), vec!["maison"]);
     }
 
     #[test]

@@ -6,14 +6,14 @@ use crate::model::{
     Entry, JSON_SCHEMA_VERSION, Lang, LanguageSection, LookupResult, MatchKind, Provenance,
     TranslateResult, TranslationGroup,
 };
-use crate::normalize::{clean_query, fold_arabic, strip_arabic_marks};
+use crate::normalize::{clean_query, fold_variants, strip_arabic_marks};
 use crate::source::{Source, SourceError, SourceKind};
 
 #[derive(Debug, Clone, Default)]
 pub struct LookupOptions {
     /// Languages to return; empty = all supported.
     pub langs: Vec<Lang>,
-    /// Also try Arabic letter folding (alef/ya/ta marbuta).
+    /// Also try Arabic letter-variant spellings (alef forms, ى/ي, ة/ه).
     pub fold: bool,
     /// Bypass fresh cache entries and refetch.
     pub refresh: bool,
@@ -51,7 +51,9 @@ pub fn candidates(query: &str, fold: bool) -> Vec<(String, MatchKind)> {
     push(stripped.clone(), MatchKind::DiacriticsStripped);
     push(lower, MatchKind::Lowercased);
     if fold {
-        push(fold_arabic(&stripped), MatchKind::Folded);
+        for v in fold_variants(&stripped) {
+            push(v, MatchKind::Folded);
+        }
     }
     out
 }
