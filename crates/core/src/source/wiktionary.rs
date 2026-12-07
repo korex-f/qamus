@@ -31,7 +31,11 @@ pub const USER_AGENT: &str = concat!(
 );
 
 /// Characters left unescaped in a title path segment.
-const TITLE: &AsciiSet = &NON_ALPHANUMERIC.remove(b'-').remove(b'_').remove(b'.').remove(b'~');
+const TITLE: &AsciiSet = &NON_ALPHANUMERIC
+    .remove(b'-')
+    .remove(b'_')
+    .remove(b'.')
+    .remove(b'~');
 
 pub struct WiktionarySource {
     agent: ureq::Agent,
@@ -80,9 +84,17 @@ impl WiktionarySource {
                         retry_after,
                     });
                 }
-                return Err(SourceError::Http { host: HOST.into(), status });
+                return Err(SourceError::Http {
+                    host: HOST.into(),
+                    status,
+                });
             }
-            _ => return Err(SourceError::Http { host: HOST.into(), status }),
+            _ => {
+                return Err(SourceError::Http {
+                    host: HOST.into(),
+                    status,
+                });
+            }
         }
         resp.body_mut()
             .with_config()
@@ -198,7 +210,11 @@ pub fn parse_definitions(title: &str, json: &str) -> Result<Vec<Entry>, serde_js
         };
         let raw: Vec<RawEntry> = serde_json::from_value(value)?;
         for r in raw {
-            let senses: Vec<Sense> = r.definitions.iter().filter_map(convert_definition).collect();
+            let senses: Vec<Sense> = r
+                .definitions
+                .iter()
+                .filter_map(convert_definition)
+                .collect();
             if senses.is_empty() {
                 continue;
             }
@@ -222,41 +238,63 @@ fn convert_definition(d: &RawDefinition) -> Option<Sense> {
     let examples: Vec<Example> = if d.parsed_examples.is_empty() {
         d.examples
             .iter()
-            .map(|e| Example { text: html::to_text(e), translation: None })
+            .map(|e| Example {
+                text: html::to_text(e),
+                translation: None,
+            })
             .collect()
     } else {
         d.parsed_examples
             .iter()
             .map(|e| Example {
                 text: html::to_text(&e.example),
-                translation: e.translation.as_deref().map(html::to_text).filter(|t| !t.is_empty()),
+                translation: e
+                    .translation
+                    .as_deref()
+                    .map(html::to_text)
+                    .filter(|t| !t.is_empty()),
             })
             .collect()
     };
     Some(Sense {
         gloss: cleaned.text,
         tags: Vec::new(),
-        examples: examples.into_iter().filter(|e| !e.text.is_empty()).collect(),
+        examples: examples
+            .into_iter()
+            .filter(|e| !e.text.is_empty())
+            .collect(),
         subsenses: cleaned
             .subsenses
             .into_iter()
-            .map(|gloss| Sense { gloss, ..Sense::default() })
+            .map(|gloss| Sense {
+                gloss,
+                ..Sense::default()
+            })
             .collect(),
     })
 }
 
 fn parse_error(reason: String) -> SourceError {
-    SourceError::Parse { host: HOST.into(), reason }
+    SourceError::Parse {
+        host: HOST.into(),
+        reason,
+    }
 }
 
 fn map_ureq_error(e: ureq::Error) -> SourceError {
-    let offline = |reason: String| SourceError::Offline { host: HOST.into(), reason };
+    let offline = |reason: String| SourceError::Offline {
+        host: HOST.into(),
+        reason,
+    };
     match e {
         ureq::Error::Timeout(t) => offline(format!("timed out ({t})")),
         ureq::Error::HostNotFound => offline("host not found (are you offline?)".into()),
         ureq::Error::ConnectionFailed => offline("connection failed".into()),
         ureq::Error::Io(io) => offline(io.to_string()),
-        ureq::Error::StatusCode(status) => SourceError::Http { host: HOST.into(), status },
+        ureq::Error::StatusCode(status) => SourceError::Http {
+            host: HOST.into(),
+            status,
+        },
         other => offline(other.to_string()),
     }
 }

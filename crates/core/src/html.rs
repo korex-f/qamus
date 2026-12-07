@@ -128,7 +128,11 @@ fn collapse(s: &str) -> String {
         }
         out.push(c);
     }
-    out.replace("( ", "(").trim().trim_end_matches([';', ',']).trim().to_owned()
+    out.replace("( ", "(")
+        .trim()
+        .trim_end_matches([';', ','])
+        .trim()
+        .to_owned()
 }
 
 /// Decode the HTML entities Parsoid emits: named basics and numeric refs.
@@ -196,13 +200,17 @@ mod tests {
 
     #[test]
     fn keeps_entity_span_text_and_bold() {
-        let html = r#"<b>Run</b>, and you might still catch the train<span typeof="mw:Entity">!</span>"#;
+        let html =
+            r#"<b>Run</b>, and you might still catch the train<span typeof="mw:Entity">!</span>"#;
         assert_eq!(to_text(html), "Run, and you might still catch the train!");
     }
 
     #[test]
     fn decodes_entities() {
-        assert_eq!(decode_entities("a &amp; b &lt;c&gt; &#39;d&#39; &#x2014; &foo; &"), "a & b <c> 'd' — &foo; &");
+        assert_eq!(
+            decode_entities("a &amp; b &lt;c&gt; &#39;d&#39; &#x2014; &foo; &"),
+            "a & b <c> 'd' — &foo; &"
+        );
     }
 
     #[test]
@@ -213,7 +221,10 @@ mod tests {
         assert_eq!(c.text, "To move swiftly.");
         assert_eq!(
             c.subsenses,
-            vec!["To move forward quickly upon two feet.", "To go at a fast pace; nested detail"]
+            vec![
+                "To move forward quickly upon two feet.",
+                "To go at a fast pace; nested detail"
+            ]
         );
     }
 
@@ -225,7 +236,10 @@ mod tests {
 
     #[test]
     fn tidies_spaces_before_punctuation() {
-        assert_eq!(to_text("<a>first-rate</a> , <a>top-notch</a>"), "first-rate, top-notch");
+        assert_eq!(
+            to_text("<a>first-rate</a> , <a>top-notch</a>"),
+            "first-rate, top-notch"
+        );
     }
 
     #[test]

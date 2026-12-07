@@ -36,15 +36,24 @@ fn run_english_has_subsenses_and_clean_examples() {
     let first = &verb.senses[0];
     assert_eq!(first.gloss, "To move swiftly.");
     assert!(
-        first.subsenses[0].gloss.starts_with("To move forward quickly upon two feet"),
+        first.subsenses[0]
+            .gloss
+            .starts_with("To move forward quickly upon two feet"),
         "{:?}",
         first.subsenses[0]
     );
-    assert_eq!(first.examples[0].text, "Run, and you might still catch the train!");
+    assert_eq!(
+        first.examples[0].text,
+        "Run, and you might still catch the train!"
+    );
     // No markup survives anywhere.
     for e in &entries {
         for s in &e.senses {
-            assert!(!s.gloss.contains('<') && !s.gloss.contains("&amp;"), "{}", s.gloss);
+            assert!(
+                !s.gloss.contains('<') && !s.gloss.contains("&amp;"),
+                "{}",
+                s.gloss
+            );
         }
     }
 }
@@ -64,57 +73,110 @@ fn kitab_keeps_msa_only_and_skips_empty_definitions() {
 #[test]
 fn not_found_body_parses_to_nothing() {
     // The 404 body is an object without language keys.
-    assert!(parse_definitions("zzqqxx", &fixture("rest_notfound.json")).unwrap().is_empty());
+    assert!(
+        parse_definitions("zzqqxx", &fixture("rest_notfound.json"))
+            .unwrap()
+            .is_empty()
+    );
 }
 
 #[test]
 fn wikitext_missing_page() {
-    assert_eq!(extract_wikitext(&fixture("wikitext_missing.json")).unwrap(), None);
+    assert_eq!(
+        extract_wikitext(&fixture("wikitext_missing.json")).unwrap(),
+        None
+    );
 }
 
 #[test]
 fn water_inline_translation_tables() {
-    let text = extract_wikitext(&fixture("wikitext_water.json")).unwrap().unwrap();
+    let text = extract_wikitext(&fixture("wikitext_water.json"))
+        .unwrap()
+        .unwrap();
     let blocks = parse_translations(&text);
     // The noun table is on the subpage; the verb tables are inline.
-    assert!(blocks.contains(&Block::Subpage { pos_label: "Noun".into() }));
+    assert!(blocks.contains(&Block::Subpage {
+        pos_label: "Noun".into()
+    }));
     let groups = resolve_subpages(blocks, &[]);
     let pour = groups
         .iter()
         .find(|g| g.sense.as_deref() == Some("to pour water into the soil surrounding (plants)"))
         .expect("pour group");
     assert_eq!(pour.pos, "verb");
-    let words: Vec<(Lang, &str)> = pour.translations.iter().map(|t| (t.lang, t.word.as_str())).collect();
+    let words: Vec<(Lang, &str)> = pour
+        .translations
+        .iter()
+        .map(|t| (t.lang, t.word.as_str()))
+        .collect();
     assert!(words.contains(&(Lang::Fr, "arroser")), "{words:?}");
     assert!(words.contains(&(Lang::Ar, "سَقَى")), "{words:?}");
     // Old French (`fro`) on a nested line is not French.
     assert!(!words.iter().any(|(_, w)| *w == "arouser"));
-    let dilute = groups.iter().find(|g| g.see.contains(&"water down".to_string())).expect("trans-top-see");
+    let dilute = groups
+        .iter()
+        .find(|g| g.see.contains(&"water down".to_string()))
+        .expect("trans-top-see");
     assert_eq!(dilute.sense.as_deref(), Some("dilute"));
 }
 
 #[test]
 fn run_verb_translations_come_from_subpage() {
-    let main = extract_wikitext(&fixture("wikitext_run.json")).unwrap().unwrap();
-    let sub = extract_wikitext(&fixture("wikitext_run_translations.json")).unwrap().unwrap();
+    let main = extract_wikitext(&fixture("wikitext_run.json"))
+        .unwrap()
+        .unwrap();
+    let sub = extract_wikitext(&fixture("wikitext_run_translations.json"))
+        .unwrap()
+        .unwrap();
     let main_blocks = parse_translations(&main);
-    assert!(main_blocks.contains(&Block::Subpage { pos_label: "Verb".into() }));
+    assert!(main_blocks.contains(&Block::Subpage {
+        pos_label: "Verb".into()
+    }));
 
     let groups = resolve_subpages(main_blocks, &parse_translations(&sub));
-    let first = groups.iter().find(|g| g.pos == "verb").expect("verb groups");
+    let first = groups
+        .iter()
+        .find(|g| g.pos == "verb")
+        .expect("verb groups");
     assert_eq!(first.sense.as_deref(), Some("to move quickly on two feet"));
-    let fr: Vec<&str> = first.translations.iter().filter(|t| t.lang == Lang::Fr).map(|t| t.word.as_str()).collect();
-    let ar: Vec<&str> = first.translations.iter().filter(|t| t.lang == Lang::Ar).map(|t| t.word.as_str()).collect();
+    let fr: Vec<&str> = first
+        .translations
+        .iter()
+        .filter(|t| t.lang == Lang::Fr)
+        .map(|t| t.word.as_str())
+        .collect();
+    let ar: Vec<&str> = first
+        .translations
+        .iter()
+        .filter(|t| t.lang == Lang::Ar)
+        .map(|t| t.word.as_str())
+        .collect();
     assert_eq!(fr, ["courir"]);
     assert_eq!(ar, ["رَكَضَ", "جَرَى"]);
     // Kazakh written in Arabic script under an "Arabic:" label must not leak in.
-    assert!(!groups.iter().flat_map(|g| &g.translations).any(|t| t.word == "اعۋ"));
+    assert!(
+        !groups
+            .iter()
+            .flat_map(|g| &g.translations)
+            .any(|t| t.word == "اعۋ")
+    );
 }
 
 #[test]
 fn house_has_french_and_see_pointers() {
-    let text = extract_wikitext(&fixture("wikitext_house.json")).unwrap().unwrap();
+    let text = extract_wikitext(&fixture("wikitext_house.json"))
+        .unwrap()
+        .unwrap();
     let groups = resolve_subpages(parse_translations(&text), &[]);
-    assert!(groups.iter().flat_map(|g| &g.translations).any(|t| t.lang == Lang::Fr));
-    assert!(groups.iter().any(|g| g.see.contains(&"house music".to_string())));
+    assert!(
+        groups
+            .iter()
+            .flat_map(|g| &g.translations)
+            .any(|t| t.lang == Lang::Fr)
+    );
+    assert!(
+        groups
+            .iter()
+            .any(|g| g.see.contains(&"house music".to_string()))
+    );
 }

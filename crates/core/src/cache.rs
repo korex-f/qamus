@@ -33,7 +33,11 @@ impl Default for Ttl {
 
 impl Ttl {
     pub fn is_fresh(&self, status: &CachedStatus, now: i64) -> bool {
-        let ttl = if status.found { self.found } else { self.not_found };
+        let ttl = if status.found {
+            self.found
+        } else {
+            self.not_found
+        };
         now.saturating_sub(status.fetched_at) < ttl.as_secs() as i64
     }
 }
@@ -117,7 +121,9 @@ impl Cache {
     }
 
     pub fn schema_version(&self) -> Result<u32, Error> {
-        Ok(self.conn.pragma_query_value(None, "user_version", |r| r.get(0))?)
+        Ok(self
+            .conn
+            .pragma_query_value(None, "user_version", |r| r.get(0))?)
     }
 
     /// Lookup bookkeeping for `(source, query)`, if this title was ever fetched.
@@ -195,7 +201,10 @@ impl Cache {
             Ok((r.get::<_, i64>(0)?, r.get(1)?, r.get(2)?))
         })? {
             let (sense_id, text, translation) = row?;
-            examples.entry(sense_id).or_default().push(Example { text, translation });
+            examples
+                .entry(sense_id)
+                .or_default()
+                .push(Example { text, translation });
         }
 
         // Build the tree: children keyed by parent, in `ord` order.
@@ -209,7 +218,10 @@ impl Cache {
             };
             children.entry(parent).or_default().push((id, sense));
         }
-        fn build(parent: Option<i64>, children: &mut HashMap<Option<i64>, Vec<(i64, Sense)>>) -> Vec<Sense> {
+        fn build(
+            parent: Option<i64>,
+            children: &mut HashMap<Option<i64>, Vec<(i64, Sense)>>,
+        ) -> Vec<Sense> {
             let Some(list) = children.remove(&parent) else {
                 return Vec::new();
             };
@@ -288,7 +300,11 @@ impl Cache {
             }
             let group = groups.last_mut().expect("pushed above");
             let target_word: String = r.get(5)?;
-            let tags = r.get::<_, Option<String>>(8)?.as_deref().map(parse_tags).unwrap_or_default();
+            let tags = r
+                .get::<_, Option<String>>(8)?
+                .as_deref()
+                .map(parse_tags)
+                .unwrap_or_default();
             if tags.iter().any(|t| t == "see") {
                 group.see.push(target_word);
                 continue;
@@ -324,7 +340,15 @@ impl Cache {
             let entry_id = match entry_ids.get(g.pos.as_str()) {
                 Some(&id) => id,
                 None => {
-                    let id = insert_entry(&tx, source_id, query, Lang::En, &g.pos, &g.pos_label, entry_ids.len())?;
+                    let id = insert_entry(
+                        &tx,
+                        source_id,
+                        query,
+                        Lang::En,
+                        &g.pos,
+                        &g.pos_label,
+                        entry_ids.len(),
+                    )?;
                     entry_ids.insert(&g.pos, id);
                     id
                 }
@@ -340,15 +364,31 @@ impl Cache {
                     serde_json::to_string(&g.split(", ").collect::<Vec<_>>()).unwrap_or_default()
                 });
                 insert.execute(params![
-                    entry_id, group_ord as i64, ord, g.sense, t.lang.code(), t.word,
-                    search_key(&t.word), t.alt, t.roman, tags
+                    entry_id,
+                    group_ord as i64,
+                    ord,
+                    g.sense,
+                    t.lang.code(),
+                    t.word,
+                    search_key(&t.word),
+                    t.alt,
+                    t.roman,
+                    tags
                 ])?;
                 ord += 1;
             }
             for see in &g.see {
                 insert.execute(params![
-                    entry_id, group_ord as i64, ord, g.sense, "en", see, search_key(see),
-                    None::<String>, None::<String>, r#"["see"]"#
+                    entry_id,
+                    group_ord as i64,
+                    ord,
+                    g.sense,
+                    "en",
+                    see,
+                    search_key(see),
+                    None::<String>,
+                    None::<String>,
+                    r#"["see"]"#
                 ])?;
                 ord += 1;
             }
@@ -362,8 +402,12 @@ impl Cache {
         let count = |sql: &str| -> Result<u64, Error> {
             Ok(self.conn.query_row(sql, [], |r| r.get::<_, i64>(0))? as u64)
         };
-        let page_count: i64 = self.conn.pragma_query_value(None, "page_count", |r| r.get(0))?;
-        let page_size: i64 = self.conn.pragma_query_value(None, "page_size", |r| r.get(0))?;
+        let page_count: i64 = self
+            .conn
+            .pragma_query_value(None, "page_count", |r| r.get(0))?;
+        let page_size: i64 = self
+            .conn
+            .pragma_query_value(None, "page_size", |r| r.get(0))?;
         let expired: i64 = self.conn.query_row(
             "SELECT COUNT(*) FROM lookups WHERE
                (status = 'found' AND fetched_at <= ?1) OR (status = 'not_found' AND fetched_at <= ?2)",
@@ -436,7 +480,10 @@ fn migrate(conn: &mut Connection) -> Result<(), Error> {
     let current: u32 = conn.pragma_query_value(None, "user_version", |r| r.get(0))?;
     let supported = MIGRATIONS.len() as u32;
     if current > supported {
-        return Err(Error::SchemaTooNew { found: current, supported });
+        return Err(Error::SchemaTooNew {
+            found: current,
+            supported,
+        });
     }
     for (i, sql) in MIGRATIONS.iter().enumerate().skip(current as usize) {
         let tx = conn.transaction()?;
@@ -452,11 +499,20 @@ fn ensure_source(conn: &Connection, name: &str, kind: SourceKind) -> Result<i64,
         "INSERT INTO sources (name, kind) VALUES (?1, ?2) ON CONFLICT (name) DO NOTHING",
         params![name, kind.as_str()],
     )?;
-    Ok(conn.query_row("SELECT id FROM sources WHERE name = ?1", [name], |r| r.get(0))?)
+    Ok(
+        conn.query_row("SELECT id FROM sources WHERE name = ?1", [name], |r| {
+            r.get(0)
+        })?,
+    )
 }
 
 /// Start a refresh: ensure the source row, drop its old rows for `query`.
-fn replace_start(tx: &Transaction<'_>, source: &str, kind: SourceKind, query: &str) -> Result<i64, Error> {
+fn replace_start(
+    tx: &Transaction<'_>,
+    source: &str,
+    kind: SourceKind,
+    query: &str,
+) -> Result<i64, Error> {
     let source_id = ensure_source(tx, source, kind)?;
     tx.execute(
         "DELETE FROM entries WHERE source_id = ?1 AND word = ?2",
@@ -465,7 +521,13 @@ fn replace_start(tx: &Transaction<'_>, source: &str, kind: SourceKind, query: &s
     Ok(source_id)
 }
 
-fn mark(tx: &Transaction<'_>, source_id: i64, query: &str, found: bool, now: i64) -> Result<(), Error> {
+fn mark(
+    tx: &Transaction<'_>,
+    source_id: i64,
+    query: &str,
+    found: bool,
+    now: i64,
+) -> Result<(), Error> {
     tx.execute(
         "INSERT INTO lookups (source_id, query, status, fetched_at) VALUES (?1, ?2, ?3, ?4)
          ON CONFLICT (source_id, query) DO UPDATE SET status = excluded.status, fetched_at = excluded.fetched_at",
@@ -487,7 +549,15 @@ fn insert_entry(
         "INSERT INTO entries (source_id, word, word_norm, lang, pos, pos_label, ord)
          VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
     )?
-    .execute(params![source_id, word, search_key(word), lang.code(), pos, pos_label, ord as i64])?;
+    .execute(params![
+        source_id,
+        word,
+        search_key(word),
+        lang.code(),
+        pos,
+        pos_label,
+        ord as i64
+    ])?;
     Ok(tx.last_insert_rowid())
 }
 
@@ -498,8 +568,8 @@ fn insert_sense(
     ord: usize,
     sense: &Sense,
 ) -> Result<(), Error> {
-    let tags = (!sense.tags.is_empty())
-        .then(|| serde_json::to_string(&sense.tags).unwrap_or_default());
+    let tags =
+        (!sense.tags.is_empty()).then(|| serde_json::to_string(&sense.tags).unwrap_or_default());
     tx.prepare_cached(
         "INSERT INTO senses (entry_id, parent_id, ord, gloss, tags) VALUES (?1, ?2, ?3, ?4, ?5)",
     )?
@@ -560,26 +630,53 @@ mod tests {
     fn rejects_newer_schema() {
         let mut conn = Connection::open_in_memory().unwrap();
         conn.pragma_update(None, "user_version", 99).unwrap();
-        assert!(matches!(migrate(&mut conn), Err(Error::SchemaTooNew { found: 99, .. })));
+        assert!(matches!(
+            migrate(&mut conn),
+            Err(Error::SchemaTooNew { found: 99, .. })
+        ));
     }
 
     #[test]
     fn entries_round_trip() {
         let mut c = Cache::open_in_memory().unwrap();
         let e = entry("maison", Lang::Fr);
-        c.store_entries("wiktionary", SourceKind::Online, "maison", &[e.clone()], 100).unwrap();
+        c.store_entries(
+            "wiktionary",
+            SourceKind::Online,
+            "maison",
+            std::slice::from_ref(&e),
+            100,
+        )
+        .unwrap();
         assert_eq!(c.entries("wiktionary", "maison").unwrap(), vec![e]);
         assert_eq!(
             c.status("wiktionary", "maison").unwrap(),
-            Some(CachedStatus { found: true, fetched_at: 100 })
+            Some(CachedStatus {
+                found: true,
+                fetched_at: 100
+            })
         );
     }
 
     #[test]
     fn refresh_replaces_rows() {
         let mut c = Cache::open_in_memory().unwrap();
-        c.store_entries("wiktionary", SourceKind::Online, "maison", &[entry("maison", Lang::Fr)], 1).unwrap();
-        c.store_entries("wiktionary", SourceKind::Online, "maison", &[entry("maison", Lang::En)], 2).unwrap();
+        c.store_entries(
+            "wiktionary",
+            SourceKind::Online,
+            "maison",
+            &[entry("maison", Lang::Fr)],
+            1,
+        )
+        .unwrap();
+        c.store_entries(
+            "wiktionary",
+            SourceKind::Online,
+            "maison",
+            &[entry("maison", Lang::En)],
+            2,
+        )
+        .unwrap();
         let got = c.entries("wiktionary", "maison").unwrap();
         assert_eq!(got.len(), 1);
         assert_eq!(got[0].lang, Lang::En);
@@ -589,15 +686,24 @@ mod tests {
     #[test]
     fn negative_cache_and_ttl() {
         let mut c = Cache::open_in_memory().unwrap();
-        c.store_not_found("wiktionary", SourceKind::Online, "zzqqxx", 1_000).unwrap();
+        c.store_not_found("wiktionary", SourceKind::Online, "zzqqxx", 1_000)
+            .unwrap();
         let st = c.status("wiktionary", "zzqqxx").unwrap().unwrap();
         assert!(!st.found);
         let ttl = Ttl::default();
         assert!(ttl.is_fresh(&st, 1_000 + 3600));
         assert!(!ttl.is_fresh(&st, 1_000 + 2 * 24 * 3600));
-        let found = CachedStatus { found: true, fetched_at: 1_000 };
+        let found = CachedStatus {
+            found: true,
+            fetched_at: 1_000,
+        };
         assert!(ttl.is_fresh(&found, 1_000 + 2 * 24 * 3600));
-        assert_eq!(c.stats(&ttl, 1_000 + 2 * 24 * 3600).unwrap().lookups_expired, 1);
+        assert_eq!(
+            c.stats(&ttl, 1_000 + 2 * 24 * 3600)
+                .unwrap()
+                .lookups_expired,
+            1
+        );
     }
 
     #[test]
@@ -609,7 +715,13 @@ mod tests {
                 pos_label: "Verb".into(),
                 sense: Some("to move quickly".into()),
                 translations: vec![
-                    Translation { lang: Lang::Fr, word: "courir".into(), alt: None, roman: None, gender: None },
+                    Translation {
+                        lang: Lang::Fr,
+                        word: "courir".into(),
+                        alt: None,
+                        roman: None,
+                        gender: None,
+                    },
                     Translation {
                         lang: Lang::Ar,
                         word: "رَكَضَ".into(),
@@ -634,8 +746,18 @@ mod tests {
                 see: vec!["house music".into()],
             },
         ];
-        c.store_translations("wiktionary/translations", SourceKind::Online, "run", &groups, 5).unwrap();
-        assert_eq!(c.translations("wiktionary/translations", "run").unwrap(), groups);
+        c.store_translations(
+            "wiktionary/translations",
+            SourceKind::Online,
+            "run",
+            &groups,
+            5,
+        )
+        .unwrap();
+        assert_eq!(
+            c.translations("wiktionary/translations", "run").unwrap(),
+            groups
+        );
         // Stub entries don't leak into definition lookups of the other source.
         assert!(c.entries("wiktionary", "run").unwrap().is_empty());
     }
@@ -643,10 +765,30 @@ mod tests {
     #[test]
     fn clear_keeps_offline_sources() {
         let mut c = Cache::open_in_memory().unwrap();
-        c.store_entries("wiktionary", SourceKind::Online, "maison", &[entry("maison", Lang::Fr)], 1).unwrap();
-        c.store_entries("kaikki-fr", SourceKind::Offline, "maison", &[entry("maison", Lang::Fr)], 1).unwrap();
+        c.store_entries(
+            "wiktionary",
+            SourceKind::Online,
+            "maison",
+            &[entry("maison", Lang::Fr)],
+            1,
+        )
+        .unwrap();
+        c.store_entries(
+            "kaikki-fr",
+            SourceKind::Offline,
+            "maison",
+            &[entry("maison", Lang::Fr)],
+            1,
+        )
+        .unwrap();
         let report = c.clear_online().unwrap();
-        assert_eq!(report, ClearReport { lookups: 1, entries: 1 });
+        assert_eq!(
+            report,
+            ClearReport {
+                lookups: 1,
+                entries: 1
+            }
+        );
         assert!(c.entries("wiktionary", "maison").unwrap().is_empty());
         assert_eq!(c.entries("kaikki-fr", "maison").unwrap().len(), 1);
         let stats = c.stats(&Ttl::default(), 1).unwrap();

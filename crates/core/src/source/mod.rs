@@ -5,8 +5,8 @@
 //! Kaikki source both implement it, so the [`Dictionary`](crate::Dictionary)
 //! facade treats them interchangeably.
 
-pub mod wiktionary;
 pub mod wikitext;
+pub mod wiktionary;
 
 use std::time::Duration;
 

@@ -35,7 +35,9 @@ pub enum Error {
     Cache(#[from] rusqlite::Error),
     #[error("cache I/O error: {0}")]
     Io(#[from] std::io::Error),
-    #[error("cache schema version {found} is newer than this qamus supports ({supported}); upgrade qamus or delete the cache file")]
+    #[error(
+        "cache schema version {found} is newer than this qamus supports ({supported}); upgrade qamus or delete the cache file"
+    )]
     SchemaTooNew { found: u32, supported: u32 },
     #[error("cannot locate a cache directory: neither XDG_CACHE_HOME nor HOME is set")]
     NoCacheDir,

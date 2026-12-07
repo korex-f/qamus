@@ -15,7 +15,9 @@ use crate::model::{Lang, Translation, TranslationGroup, normalize_pos};
 pub enum Block {
     Group(TranslationGroup),
     /// The table for this POS label lives on the `/translations` subpage.
-    Subpage { pos_label: String },
+    Subpage {
+        pos_label: String,
+    },
 }
 
 /// Headings that start a part-of-speech section.
@@ -104,7 +106,11 @@ pub fn parse_translations(wikitext: &str) -> Vec<Block> {
         for tpl in templates(trimmed) {
             match tpl.name.as_str() {
                 "see translation subpage" => {
-                    let label = tpl.positional.first().cloned().unwrap_or_else(|| pos.clone());
+                    let label = tpl
+                        .positional
+                        .first()
+                        .cloned()
+                        .unwrap_or_else(|| pos.clone());
                     blocks.push(Block::Subpage { pos_label: label });
                 }
                 "trans-top" => {
@@ -118,7 +124,11 @@ pub fn parse_translations(wikitext: &str) -> Vec<Block> {
                     let mut p = tpl.positional.into_iter();
                     let sense = p.next();
                     let see: Vec<String> = p.collect();
-                    let see = if see.is_empty() { sense.iter().cloned().collect() } else { see };
+                    let see = if see.is_empty() {
+                        sense.iter().cloned().collect()
+                    } else {
+                        see
+                    };
                     current = Some(group(&pos, sense, see));
                 }
                 "trans-see" => {
@@ -126,7 +136,11 @@ pub fn parse_translations(wikitext: &str) -> Vec<Block> {
                     let mut p = tpl.positional.into_iter();
                     let sense = p.next();
                     let see: Vec<String> = p.collect();
-                    let see = if see.is_empty() { sense.iter().cloned().collect() } else { see };
+                    let see = if see.is_empty() {
+                        sense.iter().cloned().collect()
+                    } else {
+                        see
+                    };
                     blocks.push(Block::Group(group(&pos, sense, see)));
                 }
                 "checktrans-top" => {
@@ -157,9 +171,15 @@ fn group(pos_label: &str, sense: Option<String>, see: Vec<String>) -> Translatio
     TranslationGroup {
         pos: normalize_pos(pos_label),
         pos_label: pos_label.to_owned(),
-        sense: sense.map(|s| strip_wiki_markup(&s)).filter(|s| !s.is_empty()),
+        sense: sense
+            .map(|s| strip_wiki_markup(&s))
+            .filter(|s| !s.is_empty()),
         translations: Vec::new(),
-        see: see.iter().map(|s| strip_wiki_markup(s)).filter(|s| !s.is_empty()).collect(),
+        see: see
+            .iter()
+            .map(|s| strip_wiki_markup(s))
+            .filter(|s| !s.is_empty())
+            .collect(),
     }
 }
 
@@ -321,7 +341,11 @@ fn parse_template(body: &str) -> Template {
             _ => positional.push(p.trim().to_owned()),
         }
     }
-    Template { name, positional, named }
+    Template {
+        name,
+        positional,
+        named,
+    }
 }
 
 #[cfg(test)]
@@ -384,7 +408,12 @@ mod tests {
             .collect();
         assert_eq!(
             words,
-            vec![("ar", "رَكَضَ"), ("ar", "جَرَى"), ("fr", "courir"), ("fr", "écouler")]
+            vec![
+                ("ar", "رَكَضَ"),
+                ("ar", "جَرَى"),
+                ("fr", "courir"),
+                ("fr", "écouler")
+            ]
         );
         assert_eq!(g[0].translations[0].roman.as_deref(), Some("rakaḍa"));
         assert_eq!(g[0].translations[3].alt.as_deref(), Some("s'écouler"));
@@ -400,7 +429,9 @@ mod tests {
     #[test]
     fn records_subpage_marker_and_skips_unchecked() {
         let blocks = parse_translations(SAMPLE);
-        assert!(blocks.contains(&Block::Subpage { pos_label: "Noun".into() }));
+        assert!(blocks.contains(&Block::Subpage {
+            pos_label: "Noun".into()
+        }));
         assert!(
             !groups(&blocks)
                 .iter()
