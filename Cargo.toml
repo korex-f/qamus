@@ -8,7 +8,6 @@ edition = "2024"
 rust-version = "1.85"
 license = "MIT OR Apache-2.0"
 repository = "https://github.com/korex-f/qamus"
-homepage = "https://github.com/korex-f/qamus"
 authors = ["Idris Akorede Ibrahim"]
 
 [workspace.dependencies]
