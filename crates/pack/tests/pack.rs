@@ -183,8 +183,36 @@ fn run_en_fr() {
             .flat_map(|g| &g.examples)
             .all(|x| x.translation.is_some())
     );
-    // Collocates (experimental): the parenthetical of the attached gloss.
-    assert_eq!(griller.collocates, ["without stopping"]);
+    // "To pass (without stopping)": the parenthetical is a modifier, not a collocate.
+    assert!(griller.collocates.is_empty());
+}
+
+#[test]
+fn no_quotations_and_no_self_synonyms() {
+    let b = built("quot", true);
+    let p = &b.pack;
+    let d = p.definition(&hit(p, "run", "en")).unwrap();
+    fn texts(s: &qamus_core::DefinitionSense, out: &mut Vec<String>) {
+        out.extend(s.examples.iter().map(|e| e.text.clone()));
+        s.subsenses.iter().for_each(|x| texts(x, out));
+    }
+    let mut all = Vec::new();
+    for sec in &d.sections {
+        sec.senses.iter().for_each(|s| texts(s, &mut all));
+        assert!(
+            !sec.synonyms.iter().any(|w| w.eq_ignore_ascii_case("run")),
+            "{:?}",
+            sec.synonyms
+        );
+    }
+    assert!(!all.is_empty());
+    assert!(
+        all.iter().all(|t| !t.starts_with("[…]")
+            && !t.starts_with("[...]")
+            && !t.contains("18th of January")
+            && !t.contains('\n')),
+        "{all:?}"
+    );
 }
 
 #[test]

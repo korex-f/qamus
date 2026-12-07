@@ -421,7 +421,39 @@ pub fn sense_labels(tags: &[String], line_pos: &str, section_pos: &str) -> Vec<S
             out.push(t.to_owned());
         }
     }
+    join_split_regions(&mut out);
     out
+}
+
+/// Kaikki splits some multi-word regions into two tags ("West", "Virginia");
+/// put them back together at the position of the first part.
+const SPLIT_REGIONS: &[(&str, &str)] = &[
+    ("West", "Virginia"),
+    ("New", "York"),
+    ("New", "England"),
+    ("New", "Jersey"),
+    ("New", "Zealand"),
+    ("New", "Mexico"),
+    ("New", "Hampshire"),
+    ("North", "Carolina"),
+    ("South", "Carolina"),
+    ("North", "Dakota"),
+    ("South", "Dakota"),
+    ("Rhode", "Island"),
+    ("South", "Africa"),
+    ("Hong", "Kong"),
+];
+
+fn join_split_regions(labels: &mut Vec<String>) {
+    for (a, b) in SPLIT_REGIONS {
+        if let (Some(i), Some(j)) = (
+            labels.iter().position(|l| l == a),
+            labels.iter().position(|l| l == b),
+        ) {
+            labels[i] = format!("{a} {b}");
+            labels.remove(j);
+        }
+    }
 }
 
 /// Parentheticals that are labels, not collocates: capitalised ("Judaism",
@@ -468,6 +500,35 @@ const COLLOCATE_BAD_STARTS: &[&str] = &[
     "of",
     "in",
     "as",
+    // Prepositions and adverbs: a modifier, not an object.
+    "without",
+    "with",
+    "for",
+    "by",
+    "from",
+    "into",
+    "onto",
+    "at",
+    "on",
+    "to",
+    "about",
+    "over",
+    "under",
+    "through",
+    "often",
+    "typically",
+    "chiefly",
+    "mainly",
+    "also",
+    "mostly",
+    "generally",
+    "sometimes",
+    "rarely",
+    "not",
+    "only",
+    "very",
+    "quickly",
+    "slowly",
 ];
 
 /// Most words allowed between "To" and the parenthetical.
@@ -720,6 +781,11 @@ mod tests {
         assert!(collocates("To go (of a vessel) over (the sea) fast").is_empty());
         assert!(collocates("To manage (one two three four five six seven)").is_empty());
         assert!(collocates("To run.").is_empty());
+        assert!(collocates("To pass (without stopping) through a place").is_empty());
+        assert!(collocates("To move (with speed)").is_empty());
+        assert!(collocates("To go (into a room)").is_empty());
+        assert!(collocates("To work (often at night)").is_empty());
+        assert!(collocates("To spread (over a wide area)").is_empty());
         assert!(collocates("To act (subjectively)").is_empty());
         assert!(collocates("To cut a thing in many different ways quickly (a rope)").is_empty());
     }
@@ -774,6 +840,18 @@ mod tests {
         assert_eq!(
             plan_sections("adj", &[sense(&[])])[0].pos_label,
             "adjective"
+        );
+    }
+
+    #[test]
+    fn split_regions_are_joined() {
+        assert_eq!(
+            sense_labels(&s(&["Pennsylvania", "Virginia", "West"]), "noun", "noun"),
+            ["Pennsylvania", "West Virginia"]
+        );
+        assert_eq!(
+            sense_labels(&s(&["Virginia"]), "noun", "noun"),
+            ["Virginia"]
         );
     }
 
