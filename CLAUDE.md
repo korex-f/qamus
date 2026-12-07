@@ -2,7 +2,7 @@
 
 qamus is an English↔French contextual bilingual dictionary for Linux, written in Rust. Entries follow the Oxford-Hachette layout (EN→FR and FR→EN), and `qamus run` gives a Spotlight-like overview. Data comes mainly from an offline `en-fr` data pack built from Kaikki (wiktextract) and Tatoeba. The Wiktionary REST API is an online fallback for definitions only. It ships as distro packages (AUR first). Desktop integrations (Omarchy, Hyprland, Walker) are optional add-ons. See ROADMAP.md for the plan.
 
-Status markers: "(planned, step N)" refers to the execution-order steps in ROADMAP.md ("Now"). Anything without a marker exists in the repo today. Today that means the language-agnostic core, the pack schema and reader (`qamus_core::pack`, `Dictionary::overview/bilingual/definition`) and the online REST CLI (`qamus <word>`, `qamus cache`); steps 0, 1 and 2 are done. The CLI does not use packs yet (step 5).
+Status markers: "(planned, step N)" refers to the execution-order steps in ROADMAP.md ("Now"). Anything without a marker exists in the repo today. Today that means the language-agnostic core, the pack schema and reader, the Kaikki importer (`qamus-pack build`) (`qamus_core::pack`, `Dictionary::overview/bilingual/definition`) and the online REST CLI (`qamus <word>`, `qamus cache`); steps 0, 1, 2 and 3 are done (the Kaikki importer exists; the Tatoeba import, step 4, does not). The CLI does not use packs yet (step 5).
 
 ## Overview and architecture
 
@@ -11,7 +11,7 @@ crates/core   qamus-core (lib)  models, pack reader (SQLite), entry/overview ass
                                 REST fallback source, normalization, pack install
 crates/cli    qamus (bin)       argument parsing and rendering only (OH layout, overview cards, pager)
 crates/pack   qamus-pack (bin)  streaming Kaikki + Tatoeba importer that builds the en-fr pack
-                                (planned, step 3). NOT shipped to users.
+                                (Kaikki: implemented, step 3; Tatoeba: planned, step 4). NOT shipped to users.
 packaging/aur/<pkg>/            PKGBUILDs (qamus now; -bin, -gtk, -omarchy later)
 ```
 
@@ -150,7 +150,7 @@ Both directions therefore read uniformly: a bilingual entry is sections → tran
 
 Reader assembly rules (`crates/core/src/pack.rs`):
 - `Pack::find(query, lang)` tries, in order, exact word, lowercased word, `word_norm = search_key(query)`, then `form_index`; it returns every language of the first tier that has hits.
-- `bilingual(hit, target)`: sections in `ord` order; per section, translations to `target` grouped by `group_ord`. A group's labels/domains are those of its attached `sense_id`s plus the first row's own labels (deduplicated; items keep their own labels). Collocates and origin come from the group's first row. Examples of a group are those on any of its translations plus `matched='sense'` examples of its senses. Sections without translations are omitted and the entry is `None` when none remain. `more_examples` = section-level `headword` examples.
+- `bilingual(hit, target)`: sections in `ord` order; per section, translations to `target` grouped by `group_ord`. A group's labels/domains are those of its attached `sense_id`s plus the first row's own labels (deduplicated; items keep their own labels). Collocates and origin come from the group's first row. Examples of a group are the translated pairs (`translation` non-NULL) attached to any of its translations via `translation_id`; sense-matched examples are not shown in bilingual entries (they belong to `definition()`). Sections without translations are omitted and the entry is `None` when none remain. `more_examples` = section-level `headword` examples.
 - `definition(hit)`: sense tree via `parent_id`, examples by `sense_id`, synonyms per section (deduplicated).
 - `overview(hits, query, targets)`: per hit a Definition card (first 2 top-level senses across sections), a Synonyms card (at most 8), and a Translation card per target language that has translations (first 2 groups); `more` holds `--<lang>` hints and `--def`.
 - Pronunciations are the union of the sections' IPA, deduplicated, in order.
@@ -162,20 +162,33 @@ Design rationale:
 - `origin` and `matched` make every heuristic visible to the UI and to JSON.
 - Tatoeba `author` is kept per sentence (CC BY 2.0 FR needs per-author credit).
 
-## Importer (`crates/pack`, planned steps 3 and 4)
+## Importer (`crates/pack`: Kaikki implemented in step 3, Tatoeba planned in step 4)
 
-Command: `qamus-pack build`.
+Command: `qamus-pack build --en <file> --fr <file> --out <pack.sqlite> [--name en-fr] [--version <kaikki dump date>] [--no-collocates] [--limit N]`. Inputs are `.jsonl` or `.jsonl.gz` (by extension). `--limit` caps lines per input. It prints per-input counters (read, kept, form-of, malformed, other language), rows per table, translations by origin, time and the bytes-in/bytes-out ratio.
 
-- **Streaming.** `BufRead` over a `flate2` gz decoder, one `serde_json::from_str` per line into lean `#[derive(Deserialize)]` structs that ignore unknown fields. Never read the whole dump into memory; memory is O(one line). Inserts go in batched transactions and indexes are created at the end.
-- **Filtering.**
-  - English: lemmas only. Drop form-of stubs, but keep their `forms` for inflection lookup.
-  - French: lemmas only.
-  - At most 3 non-quotation examples per sense. Quotations are dropped (third-party licence risk, and size).
-- **Pass order:** FR → EN → Tatoeba.
-  1. French: builds the FR side and a gloss→FR-sense reverse map (a temporary table).
-  2. English: writes table translations (`origin='table'`), then attaches reverse-gloss translations (`origin='reverse_gloss'`) by matching gloss items against `^(to )?<headword>$` within the same POS.
-  3. Tatoeba.
-- **Reverse-gloss algorithm.** Split each French sense's English gloss on `;` and `,`, take each item, and strip a leading "to ". If it equals an English headword, the French lemma becomes a translation of that headword's section of the same POS. It carries `origin_sense_id` (the French sense) and brings that sense's examples.
+- **Streaming.** `BufReader::lines()` over a file or `flate2::GzDecoder`, one `serde_json::from_str` per line into lean `#[derive(Deserialize)]` structs (`kaikki.rs`, `#[serde(default)]`, `null` = absent, unknown fields skipped). Memory is O(one line) plus the headword map, the French reverse index and a temp table of form-of stubs. Malformed lines (bad JSON, invalid UTF-8, a truncated last line) are counted and skipped. `PRAGMA journal_mode=OFF; synchronous=OFF`, a commit every 5,000 lines, then `ANALYZE` and `VACUUM`. `pack_meta`, `languages` (en, fr) are written at the end. `flate2` belongs to the pack crate only (the workspace `ureq` has `default-features = false` so the CLI does not pull it in either).
+- **Pass order:** French, then English, then (step 4) Tatoeba. Form-of stubs from both are resolved after English.
+- **Lines kept:** only `lang_code` "en" / "fr". A line is a **form-of stub** when it has senses and every sense has `form_of`, `alt_of` or a `form-of`/`alt-of` tag. A stub creates no headword. Its (form, lemma word(s) from `form_of[].word`/`alt_of[].word`, first sense's tags) go to a temp table and, at the end, to `form_index` where the lemma exists as a headword.
+- **Lemma line:** one `headwords` row per (lang, word) (`word_norm = search_key`), one `pos_sections` row per line (per split section for English). `head` is `head_templates[0].expansion`. Forms: rows tagged `table-tags`, `inflection-template`, `class`, `multiword-construction`, `romanization`, and forms "-" are dropped. Every other form (including conjugation rows) goes to `form_index` (first row's tags win; the headword's own spelling is skipped). The section's displayed `forms` exclude rows with a `source` (conjugation/declension tables) and alternative/dialectal/obsolete variants; verbs show only past, participles and third-person singular.
+- **Senses:** `gloss` is the last item of `glosses`. Where `glosses` carries parent text ("To move swiftly." above "To go at a fast pace"), a parent sense is synthesized once per section so `parent_id` builds the tree (a later sense whose gloss path extends an earlier sense's attaches to it). `labels` are the tags minus `NOISE_SENSE_TAGS` (form-of, alt-of, in-plural, ...); on nouns also minus masculine/feminine/neuter; on a transitive/intransitive split section the defining tag is dropped. `domains` = `topics`. At most 3 non-quotation examples per sense.
+- **French (pass 1):**
+  - `pos_label` of a noun is "masculine noun"/"feminine noun"/"noun" from the masculine/feminine sense tags, else the head expansion ("maison f (...)"). IPA: all `sounds[].ipa`, deduplicated.
+  - **FR→EN translations (`origin='gloss'`)**: each sense with a gloss is one group (`group_ord` in section order). Items are the gloss split on `;` and `,` at parenthesis depth 0 (a leading "to " is kept). `indicator` is the qualifier, else the joined `raw_tags`, else a leading "(…)" removed from the gloss. Labels are the sense labels.
+  - **French examples** are one row each with `sense_id`, `section_id` and the sense's text_lang `fr`. When the example has a translation (`english` or `translation`) and the sense has gloss items, the row also gets `translation_id` of the group's first row and `matched='translation'` (this is what `bilingual()` shows); otherwise `matched='sense'` (shown by `definition()` only).
+  - **Reverse-gloss index (memory):** for each item, key = lowercase item without a leading "to "/"a "/"an "/"the " (items with parentheses or more than 5 words are skipped). Value: French word, pos, gender, sense id, the other items of the sense, labels, and up to 2 translated examples.
+- **English (pass 2):**
+  - **IPA:** sounds with `ipa`. `Received-Pronunciation`/`UK` map to BrE, `General-American`/`US` to AmE. If any BrE/AmE transcription exists only those are kept (accents merged, BrE first), else the first transcription with its raw tags.
+  - **POS split:** verb senses go to `transitive_verb`, `intransitive_verb` or `verb` (both or neither tag) and nouns' `in-plural` senses to `plural_noun`. Sections are ordered by first appearance and each carries the line's IPA and forms.
+  - **Table translations (`origin='table'`), French only (`lang_code`/`code` == "fr"):** a sense-level translation attaches to its sense and section. A top-level translation uses `_dis1`: if the number of scores equals the number of senses and the maximum is at least **1.5×** the runner-up (and above 0), it attaches to that sense; otherwise it goes to the line's first section with `sense_id` NULL. Groups are per section by (sense, `sense` text); unattached groups first (generic equivalents), then in sense order. `indicator` is the `sense` text; a lowercase prefix of at most 3 words before ": " ("agriculture: to sort through") moves to the first row's labels. Gender: masculine → m, feminine → f, both → m/f, neuter → n, plural appends " pl" ("m pl"). Other tags become labels; rows without a `word` are skipped; duplicate words in a group are dropped.
+  - **Collocates (experimental, `--no-collocates` disables):** from the attached sense's gloss, the first parenthetical whose first word is not in `COLLOCATE_LABEL_WORDS` (of, especially, usually, transitive, figuratively, informal, slang, chiefly, ...) and that has at most 6 words, stored as a JSON array on every row of the group. NULL without an attached sense; `[]` when the sense has none.
+  - **Reverse glosses (`origin='reverse_gloss'`)**, after the table groups of each line: look up the lowercase headword in the French index. A French verb maps to the line's first verb-like section, a noun to its `noun` section, anything else to the same pos. If that French word is already a translation row of the section (table or earlier reverse), no row is added and the French sense's examples attach to that row; otherwise a new group follows the table groups (word, gender, indicator = the other gloss items joined by ", ", the French sense's labels, `origin_sense_id`). Examples are swapped for EN→FR: `text` is the English translation, `translation` the French sentence, `text_lang` en, `matched='translation'`.
+  - **Synonyms:** sense-level synonyms go with their sense; top-level `synonyms[]` (first 30) go to the line's first section.
+- **Limitations (heuristics, exposed through `origin`/`matched`/`collocates`):**
+  - `_dis1` is undocumented. Even on "run" the winner for "courir" (15 vs 14) is not clear, so it lands in the first section instead of the "go at a fast pace" sense. English translations are sparse (12 French rows for 112 senses of "run").
+  - The collocate heuristic is a text pattern on English glosses and is often empty or wrong.
+  - Reverse glosses match exactly (lowercase, "to/a/an/the" stripped): "run, running" gives "run" and "running" but no inflections or paraphrases, and a French word is only added to the first verb-like section. A French sense that glosses to a headword attaches to that headword whatever sense of the English word is meant.
+  - Sense `topics` are stored as Kaikki gives them (long hierarchical lists).
+  - A French example attaches only to its own sense's group, so "courir" has examples only under "to go".
 - **Tatoeba.** Input is `eng_sentences_detailed`, `fra_sentences_detailed` and `eng-fra_links` (about 445k pairs).
   - **Translation-matched** (`matched='translation'`): the English side contains a form of the headword AND the French side contains a form of a specific translation (word forms from Kaikki `forms`). The pair attaches to that translation. This is reliable for distinct translations. Polysemy ("run a business" vs "run fast") can still mis-attach when one French word covers several senses.
   - **Headword-only** (`matched='headword'`): the pair goes under "More examples", unsensed, shortest first, capped at 5 per POS.
@@ -238,7 +251,7 @@ This section is an interpretation, **not legal advice**.
 - **The pack crate's dependencies (`flate2`, `zstd`, and so on) stay out of the CLI binary.** The CLI only reads packs, using `rusqlite`, `ruzstd` and `sha2`.
 - **Never edit a shipped migration: add a new file and append it to `MIGRATIONS`.** `PRAGMA user_version` records the last migration applied.
 - **Tests never touch the network.**
-  - Parsers and importers are pure functions tested against fixtures. Importer fixtures are trimmed real Kaikki lines under `crates/pack/tests/fixtures/` (planned, step 3): run, courir, maison and course.
+  - Parsers and importers are pure functions tested against fixtures. Importer fixtures are trimmed real Kaikki lines under `crates/pack/tests/fixtures/` (step 3): run, courir, maison, course and passer; see the README there for the one synthetic line.
   - Core assembly is tested on a tiny hand-built pack (`crates/core/src/pack/testpack.rs`, in-memory SQLite built from `PACK_SCHEMA_SQL`). REST code is tested with an in-memory cache and a mock `Source`, using `crates/core/tests/fixtures/`.
   - The single live test is `#[ignore]`d: `cargo test -p qamus-core --test live -- --ignored`.
 - Commits: small, focused and conventional (`feat(core): …`, `fix(cli): …`, `docs: …`, `build(aur): …`). Opus plans and reviews; Sonnet workers implement each step in small reviewed commits.
