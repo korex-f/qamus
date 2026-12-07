@@ -24,46 +24,26 @@ cargo install --locked --path crates/cli
 ## Usage
 
 ```sh
-qamus maison                       # English and French entries
-qamus élève                        # accents are optional
-qamus lookup run -l en -e 1        # English only, 1 example per sense
-qamus lookup maison --json | jq .  # machine-readable
+qamus run                 # overview: definition, synonyms, translation
+qamus run --fr            # full English → French entry (--en, --<code>)
+qamus courir --en         # French → English
+qamus run --def           # full monolingual definition
+qamus course -l fr        # only the French headword
+qamus run --json | jq .   # machine-readable (schema 2)
+qamus data install en-fr  # offline data pack (translations, examples)
+qamus --about             # licences and data credits
 qamus cache stats
-qamus cache clear
 ```
 
-Example:
-
-```text
-$ qamus maison
-maison
-
-French · Français
-  noun
-    1. house
-  adjective
-    1. homemade
-       “une grande tarte maison” — a big home-made pie
-       “spécialité maison” — speciality of the house
-    2. in-house
-       “La compagnie a un département de traduction maison.” — The company has an in-house translation department.
-    3. first-rate, top-notch
-       “une engueulade maison” — a hell of a telling off
-
-Source: en.wiktionary.org (CC BY-SA 4.0) · fetched just now
-```
+Without a data pack, `qamus <word>` shows the English Wiktionary definition (online) and explains how to install the pack. Output goes through `$PAGER` (default `less -FRX`) on a terminal; use `--no-pager` to disable.
 
 Exit status: `0` found, `1` not found, `2` error (offline, rate limited, …).
 
-Options: `--color auto|always|never`.
+Options: `--color auto|always|never`, `--no-pager`, `--json`, `--refresh`.
 
 ### JSON
 
-`--json` prints a versioned contract (`"schema": 1`) that integrations can rely on. Errors are JSON too when `--json` is set. The full field list is in [CLAUDE.md](CLAUDE.md#the---json-contract).
-
-```sh
-qamus lookup maison --json | jq -r '.languages[].entries[].senses[].gloss'
-```
+`--json` prints a versioned contract (`"schema": 2`) that integrations can rely on. Errors are JSON too when `--json` is set. The field list is in [CLAUDE.md](CLAUDE.md#json-contract-v2).
 
 ## Where the data comes from
 

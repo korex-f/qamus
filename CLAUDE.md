@@ -2,7 +2,7 @@
 
 qamus is an English↔French contextual bilingual dictionary for Linux, written in Rust. Entries follow the Oxford-Hachette layout (EN→FR and FR→EN), and `qamus run` gives a Spotlight-like overview. Data comes mainly from an offline `en-fr` data pack built from Kaikki (wiktextract) and Tatoeba. The Wiktionary REST API is an online fallback for definitions only. It ships as distro packages (AUR first). Desktop integrations (Omarchy, Hyprland, Walker) are optional add-ons. See ROADMAP.md for the plan.
 
-Status markers: "(planned, step N)" refers to the execution-order steps in ROADMAP.md ("Now"). Anything without a marker exists in the repo today. Today that means the language-agnostic core, the pack schema and reader, the Kaikki importer (`qamus-pack build`) (`qamus_core::pack`, `Dictionary::overview/bilingual/definition`) and the online REST CLI (`qamus <word>`, `qamus cache`); steps 0, 1, 2, 3 and 4 are done (the Kaikki importer and the Tatoeba import exist). The CLI does not use packs yet (step 5).
+Status markers: "(planned, step N)" refers to the execution-order steps in ROADMAP.md ("Now"). Anything without a marker exists in the repo today. Today that means the language-agnostic core, the pack schema and reader, the Kaikki importer (`qamus-pack build`), pack install (`qamus data`), the CLI over packs with the REST definition fallback (`qamus <word>`), `qamus cache`; steps 0 to 5 are done. The real build and release (step 6) and the README (step 7) are not.
 
 ## Overview and architecture
 
@@ -21,7 +21,7 @@ Where data lives:
 - Packs: `$XDG_DATA_HOME/qamus/packs/<name>.sqlite` (default `~/.local/share/qamus/packs/`). These are data, not cache.
 - REST cache: `$XDG_CACHE_HOME/qamus/cache.sqlite3` (default `~/.cache/qamus/`). Definitions only, with a TTL: one `rest_cache(source, title, status, fetched_at, entries JSON)` row per title (`crates/core/migrations/cache/0001_init.sql`). The key's `source` is `Source::cache_key()` (`wiktionary:en,fr`), so the set of languages read is part of it. `paths::data_dir()` gives the data root for packs.
 
-Data flow for a query (packs: step 2, done in core; the REST fallback wiring and the CLI: step 5):
+Data flow for a query:
 
 1. **Normalize.** Build the candidate keys: exact, then NFD + strip combining marks + lowercase.
 2. **Pack lookup.** Match `headwords(word_norm, lang)` in each installed pack. The source language is auto-detected from where the headword exists. A word found in both languages (for example "course") yields results for each.
@@ -154,7 +154,7 @@ Reader assembly rules (`crates/core/src/pack.rs`):
 - `definition(hit)`: sense tree via `parent_id`, examples by `sense_id`, synonyms per section (deduplicated).
 - `overview(hits, query, targets)`: per hit a Definition card (first 2 top-level senses across sections), a Synonyms card (at most 8), and a Translation card per target language that has translations (first 2 groups); `more` holds `--<lang>` hints and `--def`.
 - Pronunciations are the union of the sections' IPA, deduplicated, in order.
-- `Dictionary::with_packs`, `overview`, `bilingual` (prefers a hit whose language differs from the target) and `definition` search packs only; `Error::NoPack` when none are installed. The REST fallback for definitions is step 5 (TODO in `Dictionary::definition`).
+- `Dictionary::with_packs`; `bilingual(query, target, lang)` searches packs only (prefers a hit whose language differs from the target; `Error::NoPack` when none are installed). `definition(query, lang)` tries the packs, then the REST source (converted to a `DefinitionEntry` with `source: "wiktionary"` and `provenance`). `overview(query, lang)` falls back to a single REST Definition card when no pack has the word, with `notice` set when no pack is installed at all. `Dictionary::with_refresh` bypasses the REST cache.
 
 Design rationale:
 - A `pos_section` is exactly one Kaikki line (word + pos + etymology).
@@ -204,40 +204,51 @@ Command: `qamus-pack build --en <file> --fr <file> --out <pack.sqlite> [--name e
 - **Build inputs** are about 600 MB of downloads (English .gz, French .gz, Tatoeba). The maintainer or CI runs the build, never users.
 - **Dependencies** `flate2` and `zstd` belong to the pack crate only.
 
-## Pack distribution and install (planned, step 5/6)
+## Pack distribution and install (`crates/core/src/install.rs`)
 
 - Release asset: zstd-compressed `.sqlite.zst`, plus `.sha256` and a `manifest.json`, with the pack's own LICENSE/NOTICE. GitHub Releases allow up to 2 GiB per file with no bandwidth limit.
-- `qamus data install en-fr` downloads the asset with `ureq`, verifies the sha256 (`sha2`), stream-decompresses with `ruzstd` (pure Rust, so the CLI has no C zstd), writes to a temporary file and renames atomically, then checks `pack_meta.schema`. `qamus data list|remove` manage installed packs.
-- Without a pack, `qamus run` falls back to REST definitions and explains how to install the pack.
+- **Manifest URL** (fixed `packs` release tag, the build workflow of step 6 must keep updating it): `https://github.com/korex-f/qamus/releases/download/packs/manifest.json`. Shape: `{"packs":[{"name":"en-fr","version":"…","url":"…","sha256":"…","size":N,"uncompressed_size":N,"license":"…"}]}`. `size` is the compressed size, `sha256` is of the `.zst`.
+- `qamus data install <name> [--from <path|url>]`: `install(name, InstallSource::{Manifest|Path|Url}, progress)`:
+  1. stream the download (or local file) through a `sha2` hasher into `<name>.sqlite.zst.part` in `packs_dir()`;
+  2. verify the sha256 when known (manifest, or a `.sha256` sibling of a `--from` path/URL; unknown means unchecked); a mismatch deletes everything and errors (`Error::Checksum`);
+  3. stream-decompress with `ruzstd` (pure Rust, so the CLI has no C zstd) into `<name>.sqlite.tmp` (aborts if it exceeds the manifest's `uncompressed_size`);
+  4. `Pack::open` validates the schema (a bad pack deletes the temp file);
+  5. atomic rename to `<name>.sqlite`.
+  Progress goes through `FnMut(Progress{phase, done, total})`; the CLI prints it on stderr. Names are restricted to `[A-Za-z0-9_-]`.
+- `qamus data list [--json]` (name, version, size, path), `qamus data remove <name>`.
+- Without a pack, `qamus run` shows the REST definition and a notice explaining `qamus data install en-fr`; `--fr` etc. fail with "no offline data installed".
 - Expected size: about 425 MB uncompressed (about 380 MB Kaikki plus about 45 MB Tatoeba) and **about 65–75 MB compressed**, with ±30% uncertainty until the real build (step 6), which will report the actual numbers.
 
-## JSON contract v2 (types implemented in step 2; CLI output switches in step 5)
+## JSON contract v2
 
-`--json` output is what Walker, Hyprland scripts and the GTK app consume. **Schema 2 replaces schema 1.** The serde derives in `core/src/entry.rs` are the contract (`ENTRY_SCHEMA_VERSION = 2`). `JSON_SCHEMA_VERSION` stays 1 until the CLI emits these types (step 5), because the CLI still prints the v1 REST `LookupResult`. Optional fields and empty lists are omitted.
+`--json` output is what Walker, Hyprland scripts and the GTK app consume. **Schema 2 replaced schema 1.** The serde derives in `core/src/entry.rs` are the contract; `JSON_SCHEMA_VERSION = 2` is the single version constant (the REST `LookupResult` is internal and never printed). Optional fields and empty lists are omitted. The CLI prints pretty JSON.
 
-- Common: `schema` (2), `query`; the CLI adds `found`, and an error object (`kind`, `message`) with exit code 2 on errors. Not found is `found: false` with exit code 1 (step 5).
-- `BilingualEntry`: `schema, query, headword, source_lang, target_lang, match` (`exact|lowercased|diacritics_stripped|inflection`), `pronunciations[{ipa, accents[]}]`, `sections[]`, `more_examples[]`, `pack{name, version, attribution}`.
+- Common: `schema` (2), `query`, and `found: true` (added by the CLI). Not found: `{"schema":2,"found":false,"query":…}` with exit 1. Errors: `{"schema":2,"found":false,"error":{"kind","message"}}` on stdout with exit 2 (`kind`: `offline|rate_limited|http|parse|no_pack|pack|install|cache|other`).
+- `BilingualEntry` (`--to <code>`): `schema, query, headword, source_lang, target_lang, match` (`exact|lowercased|diacritics_stripped|inflection`), `pronunciations[{ipa, accents[]}]`, `sections[]`, `more_examples[]`, `pack{name, version, attribution}`.
   - section: `pos, pos_label, forms[{form, tags[]}], senses[]`.
   - sense (one translation group): `indicator, labels[], domains[], collocates[], translations[{word, gender m|f|pl|m/f, labels[], note}], examples[], origin` (`table|reverse_gloss|gloss`).
-  - example: `text, translation, source` (`wiktionary|tatoeba`), `matched` (`sense|translation|headword`), `author, tatoeba_id`.
-- `DefinitionEntry`: `schema, query, headword, lang, match, pronunciations, sections[{pos, pos_label, forms, senses[{gloss, labels, domains, qualifier, examples, subsenses[]}], synonyms[]}], pack`.
-- `Overview`: `schema, query, cards[], more[]` (hints such as `--fr`, `--def`). Cards are tagged with `kind`:
+  - example: `text, translation, source` (`wiktionary|tatoeba`), `matched` (`sense|translation|headword`), `author, tatoeba_id, translation_author, tatoeba_translation_id`.
+- `DefinitionEntry` (`--def`): `schema, query, headword, lang, match, pronunciations, sections[{pos, pos_label, forms, senses[{gloss, labels, domains, qualifier, examples, subsenses[]}], synonyms[]}], source` (`pack|wiktionary`)`, pack{…}` (pack only), `provenance{source, cached, stale, fetched_at}` (REST only).
+- `Overview` (default): `schema, query, cards[], more[]` (hints such as `--fr`, `--def`), `notice` (for example no offline data installed). Cards are tagged with `kind`:
   - `definition{lang, headword, pronunciations, senses[{pos_label, gloss, labels}]}`
   - `synonyms{lang, words[]}`
   - `translation{source_lang, target_lang, senses[{pos_label, indicator, translations[]}]}`
-  
+
   Per source language when a word exists in both.
+- `qamus data list --json`: `{"schema":2,"packs":[{name, version, size, path}]}`.
 - `origin` and `matched` are always exposed so consumers can mark heuristic data.
 
-**Adding an optional field is fine. Renaming, removing or retyping a field requires bumping the schema version** and noting it in the README. (Schema 1, which exists today, has `languages[...]`, `groups[...]` and `translations`; it goes away in step 5.)
+**Adding an optional field is fine. Renaming, removing or retyping a field requires bumping the schema version** and noting it in the README. (Schema 1, `languages[...]`/`groups[...]`, is gone.)
 
-## CLI (planned, step 5)
+## CLI (`crates/cli`: `main.rs` args and commands, `render.rs` layout, `out.rs` colour and pager)
 
-- `qamus run`: overview with three short cards (Definition: first 2 senses; Synonyms; EN→FR: first 2 senses with translations), then a hint about `--fr` and `--def`.
-- `--fr`, `--en`: full OH-style entry in that direction (`qamus run --fr`, `qamus courir --en`). `--def`: full monolingual definition entry.
-- Rendering: bold headword, `| BrE … AmE … |`, POS letters A/B/C, numbered senses, dimmed indicators, bold translations with gender, italic `[collocates]`, coloured register/domain labels, `▸` examples with the translation indented under them, and a "More examples (Tatoeba)" block. Styling uses `anstream`, so NO_COLOR and piped output work.
-- Pager: when stdout is a TTY, output goes through `$PAGER`, defaulting to `less -FRX`. `--no-pager` disables it, and there is no pager when piped or with `--json`.
-- `qamus --about`: version, licences, the installed pack's `pack_meta` attribution and the Kaikki citation.
+- `qamus <word>`: overview (Definition card with the first 2 senses, Synonyms, translation card per target with the first 2 groups, `More: --fr  --def`, the notice if any). One block per source language when the word exists in several (`course`).
+- `qamus <word> --fr|--en|--<code>` (= `--to <code>`): full OH-style entry into that language. `--def`: full monolingual definition (pack, else REST). `-l/--lang <code>`: restrict the source language. `--json`, `--refresh` (REST only), `--no-pager`, `--color auto|always|never`, `--about`, `data install|list|remove`, `cache stats|clear`. `qamus lookup <word>` still works as the hidden subcommand the shorthand expands to.
+- `normalize_args` (pre-pass, unit-tested): rewrites `--<code>` to `--to <code>` only when `<code>` is a language of an installed pack (`qamus_core::known_langs`, which falls back to the built-in table when no pack is installed, so `--fr` parses and then reports "no offline data"); `--def`/`--to` are reserved; unknown codes are left for clap to reject; nothing after `--` is touched. It then inserts `lookup` before the first argument that is not a global flag, subcommand, `-h/-V` or `--about`.
+- Rendering (`render.rs`, strings with ANSI styles): bold headword, `| BrE x, AmE y |` (one IPA carrying both accents is shown once, slashes stripped), POS letters `A  noun`, past/pp verb forms on the POS line labelled in the *target* language (fr: `prét`, `pp`; default `past`, `pp`), numbered senses with a dim `(indicator)`, bold translations with dim italic gender, `, `-separated, the group ending with `;`, italic `[collocates]`, register labels (yellow, at most 3) and domains (magenta, title-cased, at most 2), `▸` examples (at most 3 per sense) with the translation dim on the next line and a dim `(Tatoeba)` marker, `(from French entry)` on `reverse_gloss` senses, a "More examples" block, and a dim footer (short form of the pack attribution, or the REST provenance) ending with `qamus --about`.
+- Colour is decided before paging (`out::use_color`): `--color always|never`, else stdout is a TTY, `NO_COLOR` is unset and `TERM` is not `dumb`. The renderer always emits ANSI and `out::finish` strips it when colour is off.
+- **Pager:** `out::should_page(is_tty, no_pager, json)`. On a TTY (no `--no-pager`, no `--json`) the text is piped to `$PAGER` (split on whitespace), default `less -FRX` (`-F` exits when the text fits one screen; `LESS=FRX` is set for `less` when `LESS` is unset). A pager that cannot be spawned means direct output; a broken pipe is ignored. Piped output is never paged.
+- `qamus --about`: version, code licence, each installed pack's version, licence and attribution (from `pack_meta`), the Kaikki citation, the Tatoeba note and the data paths.
 
 ## Licensing
 
