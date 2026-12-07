@@ -7,7 +7,7 @@ Scope: an English↔French contextual bilingual dictionary (Oxford-Hachette styl
 
 ## Now (revised plan, steps 0–7)
 - [x] 0. Docs: CLAUDE.md and ROADMAP.md describe the new scope.
-- [ ] 1. Core refactor: `LangCode`, generic normalization, remove the Arabic, bidi, `--fold` and wikitext code, slim the REST cache (migrations restart at 0001).
+- [x] 1. Core refactor: `LangCode`, generic normalization, remove the Arabic, bidi, `--fold` and wikitext code, slim the REST cache (migrations restart at 0001).
 - [ ] 2. Pack schema, models and reader: `BilingualEntry` / `Overview` assembly from SQLite, tested on a tiny hand-built pack.
 - [ ] 3. `crates/pack` (`qamus-pack`) Kaikki importer, tested on trimmed real fixtures (run, courir, maison, course).
 - [ ] 4. Tatoeba import and example matching, with tests.

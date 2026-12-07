@@ -2,7 +2,7 @@
 
 qamus is an English↔French contextual bilingual dictionary for Linux, written in Rust. Entries follow the Oxford-Hachette layout (EN→FR and FR→EN), and `qamus run` gives a Spotlight-like overview. Data comes mainly from an offline `en-fr` data pack built from Kaikki (wiktextract) and Tatoeba. The Wiktionary REST API is an online fallback for definitions only. It ships as distro packages (AUR first). Desktop integrations (Omarchy, Hyprland, Walker) are optional add-ons. See ROADMAP.md for the plan.
 
-Status markers: "(planned, step N)" refers to the execution-order steps in ROADMAP.md ("Now"). Anything without a marker exists in the repo today. Today that means the Phase 1 online REST CLI. The scope change (step 0) only touched the docs.
+Status markers: "(planned, step N)" refers to the execution-order steps in ROADMAP.md ("Now"). Anything without a marker exists in the repo today. Today that means the language-agnostic core and the online REST CLI (`qamus <word>`, `qamus cache`); steps 0 and 1 are done.
 
 ## Overview and architecture
 
@@ -19,7 +19,7 @@ packaging/aur/<pkg>/            PKGBUILDs (qamus now; -bin, -gtk, -omarchy later
 
 Where data lives:
 - Packs: `$XDG_DATA_HOME/qamus/packs/<name>.sqlite` (default `~/.local/share/qamus/packs/`). These are data, not cache.
-- REST cache: `$XDG_CACHE_HOME/qamus/cache.sqlite3` (default `~/.cache/qamus/`). Definitions only, with a TTL, in a slimmed-down version of today's schema (planned, step 1). Today the file is `qamus.sqlite3` and holds the old wide schema. Nothing has shipped, so migrations restart at `0001`.
+- REST cache: `$XDG_CACHE_HOME/qamus/cache.sqlite3` (default `~/.cache/qamus/`). Definitions only, with a TTL: one `rest_cache(source, title, status, fetched_at, entries JSON)` row per title (`crates/core/migrations/cache/0001_init.sql`). The key's `source` is `Source::cache_key()` (`wiktionary:en,fr`), so the set of languages read is part of it. `paths::data_dir()` gives the data root for packs.
 
 Data flow for a query (planned, step 2/5; today only the REST path exists):
 
@@ -35,16 +35,16 @@ Data flow for a query (planned, step 2/5; today only the REST path exists):
   - **Every request must send `wiktionary::USER_AGENT`** (Wikimedia policy: descriptive, with a contact URL).
   - Timeouts are 5s connect and 15s total.
   - 429 (or 503 with Retry-After) maps to `RateLimited`; network failures map to `Offline`. There is no automatic retry loop.
-- Sense-level translations from wikitext are gone (planned removal, step 1). Kaikki supersedes them.
+- Sense-level translations from wikitext are gone (removed in step 1). Kaikki supersedes them.
 
 ## Languages
 
-(Planned, step 1.) The design is language-agnostic. Nothing in code is hard-coded to en/fr.
+The design is language-agnostic. Nothing in code is hard-coded to en/fr, apart from the named default `DEFAULT_LANGS` and the built-in fallback name table.
 
 - `LangCode(String)` replaces the old `Lang` enum. It is a validated BCP-47-like code.
-- Names and text direction come from the pack's `languages` table (`code, name, native_name, direction ltr|rtl`), plus a small built-in fallback list for when no pack is installed.
+- Names and text direction come from the pack's `languages` table (`code, name, native_name, direction ltr|rtl`; planned, step 2), plus a small built-in fallback list (`lang_name`, `native_name`) for when no pack is installed.
 - `--fr`, `--en` (and any later `--xx`) are rewritten to `--to xx` by the `normalize_args` pre-pass, but only when the code is in an installed pack. No per-language flags exist in clap.
-- Search normalization is generic: exact match first, then NFD + drop combining marks + lowercase ("eleve" finds "élève"). This uses `unicode-normalization`. Anything language-specific (for example tatweel) would be per-language config in the `languages` row or code, not global.
+- Search normalization is generic: exact match first, then NFD + drop combining marks + lowercase ("eleve" finds "élève"). Implemented by `normalize::strip_diacritics` / `search_key` with `unicode-normalization`. Anything language-specific (for example tatweel) would be per-language config in the `languages` row or code, not global.
 - Adding a language means building a pack and adding a `languages` row, with no code rewrite. See ROADMAP.md "Future languages".
 
 ## Data sources (verified 2026-12-07)
