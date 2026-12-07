@@ -132,7 +132,7 @@ On a terminal, long output goes through `$PAGER` (default `less -FRX`, which exi
 scripts/build-pack.sh [WORK_DIR]
 ```
 
-It downloads the Kaikki and Tatoeba dumps (about 600 MB), builds the pack with `qamus-pack` and writes the `.zst`, checksum, manifest and notices. It needs curl, bzip2, zstd and cargo, and takes a few minutes of CPU time. The manual GitHub workflow `.github/workflows/build-pack.yml` runs the same script and publishes the assets to the `packs` release.
+It downloads the Kaikki and Tatoeba dumps (about 600 MB), builds the pack with `qamus-pack` and writes the `.zst`, checksum, manifest and notices. It needs curl, bzip2, zstd and cargo, and takes about 10 minutes on a desktop (about 2.5 minutes to build, 3.5 to compress) plus the download. The manual GitHub workflow `.github/workflows/build-pack.yml` runs the same script and publishes the assets to the `packs` release.
 
 ## Licence and attribution
 
