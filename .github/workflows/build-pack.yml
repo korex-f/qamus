@@ -1,0 +1,59 @@
+name: Build pack
+
+on:
+  workflow_dispatch:
+    inputs:
+      kaikki_version:
+        description: "Kaikki version override (YYYY.MM.DD); empty = Last-Modified of the English dump"
+        required: false
+        default: ""
+      tatoeba_date:
+        description: "Tatoeba export date override (YYYY-MM-DD); empty = Last-Modified of the links file"
+        required: false
+        default: ""
+
+permissions:
+  contents: write
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - run: sudo apt-get install -y zstd bzip2
+      - name: Build pack
+        env:
+          KAIKKI_VERSION: ${{ inputs.kaikki_version }}
+          TATOEBA_DATE: ${{ inputs.tatoeba_date }}
+        run: scripts/build-pack.sh build
+      - name: Upload workflow artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: pack-en-fr
+          if-no-files-found: error
+          path: |
+            build/qamus-en-fr.sqlite.zst
+            build/qamus-en-fr.sqlite.zst.sha256
+            build/manifest.json
+            build/NOTICE.txt
+            build/LICENSE-DATA.txt
+      - name: Publish to the packs release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          if ! gh release view packs >/dev/null 2>&1; then
+            gh release create packs --title "Data packs" --prerelease=false \
+              --notes "Data packs for qamus data install. Built by the build-pack workflow."
+          fi
+          gh release upload packs --clobber \
+            build/qamus-en-fr.sqlite.zst \
+            build/qamus-en-fr.sqlite.zst.sha256 \
+            build/manifest.json \
+            build/NOTICE.txt \
+            build/LICENSE-DATA.txt
