@@ -27,6 +27,10 @@ impl Drop for Built {
 }
 
 fn built(tag: &str, collocates: bool) -> Built {
+    built_with(tag, collocates, None)
+}
+
+fn built_with(tag: &str, collocates: bool, tatoeba: Option<PathBuf>) -> Built {
     let path = std::env::temp_dir().join(format!(
         "qamus-pack-test-{}-{tag}.sqlite",
         std::process::id()
@@ -39,6 +43,8 @@ fn built(tag: &str, collocates: bool) -> Built {
         version: "2026-10-01".into(),
         collocates,
         limit: None,
+        tatoeba_dir: tatoeba,
+        tatoeba_date: "2026-12-05".into(),
     })
     .unwrap();
     Built {
@@ -295,4 +301,220 @@ fn no_collocates_flag() {
             .flat_map(|s| &s.senses)
             .all(|g| g.collocates.is_empty())
     );
+}
+
+fn with_tatoeba(tag: &str) -> Built {
+    built_with(tag, true, Some(fixtures().join("tatoeba")))
+}
+
+fn tatoeba(
+    groups: &[qamus_core::BilingualSense],
+) -> impl Iterator<Item = &qamus_core::ExamplePair> {
+    groups
+        .iter()
+        .flat_map(|g| &g.examples)
+        .filter(|x| x.source == qamus_core::ExampleSource::Tatoeba)
+}
+
+#[test]
+fn tatoeba_meta_and_stats() {
+    let b = with_tatoeba("tmeta");
+    let m = b.pack.meta();
+    assert_eq!(m["tatoeba_export"], "2026-12-05");
+    assert!(m["license"].contains("CC BY 2.0 FR"));
+    assert!(m["attribution"].contains("Tatoeba") && m["attribution"].contains("author"));
+    let t = b.stats.tatoeba.as_ref().unwrap();
+    assert_eq!(t.pairs_read, 50);
+    assert_eq!(t.pairs_too_long, 2);
+    assert_eq!(t.pairs_unresolved, 0);
+    assert!(t.pairs_translation > 0 && t.pairs_headword_only > 0);
+    let rows: i64 = rusqlite::Connection::open(&b.path)
+        .unwrap()
+        .query_row(
+            "SELECT COUNT(*) FROM examples WHERE source='tatoeba'",
+            [],
+            |r| r.get(0),
+        )
+        .unwrap();
+    assert_eq!(rows as u64, t.inserted_translation + t.inserted_headword);
+    // Without --tatoeba-dir nothing changes.
+    let plain = built("tplain", true);
+    assert!(plain.stats.tatoeba.is_none());
+    assert!(!plain.pack.meta().contains_key("tatoeba_export"));
+    assert_eq!(plain.pack.meta()["license"], "CC BY-SA 4.0");
+}
+
+#[test]
+fn tatoeba_run_en_fr_translation_matched() {
+    let b = with_tatoeba("trun");
+    let p = &b.pack;
+    let e = p
+        .bilingual(&hit(p, "run", "en"), &lang("fr"))
+        .unwrap()
+        .unwrap();
+    let senses: Vec<_> = e.sections.iter().flat_map(|s| s.senses.clone()).collect();
+    let courir = senses
+        .iter()
+        .find(|g| g.translations.iter().any(|t| t.word == "courir"))
+        .unwrap();
+    let tat: Vec<_> = courir
+        .examples
+        .iter()
+        .filter(|x| x.source == qamus_core::ExampleSource::Tatoeba)
+        .collect();
+    // Cap: 2 per translation row; both sentences contain "ran"/"running".
+    assert_eq!(tat.len(), 2, "{tat:?}");
+    for x in &tat {
+        assert_eq!(x.matched, qamus_core::Matched::Translation);
+        // EN→FR: English text, French translation, both authors and ids.
+        assert!(x.translation.as_deref().is_some_and(|t| !t.is_empty()));
+        assert!(x.author.is_some() && x.translation_author.is_some());
+        assert!(x.tatoeba_id.is_some() && x.tatoeba_translation_id.is_some());
+    }
+    // Preference: 20-90 characters before shorter ones ("I run every day.").
+    assert!(tat.iter().all(|x| x.text.len() >= 20 && x.text.len() <= 90));
+    assert!(tat.iter().any(|x| x.text == "I ran all the way home."));
+    // passer arrives through a reverse gloss and gets its own Tatoeba pairs.
+    let passer = senses
+        .iter()
+        .find(|g| g.translations.iter().any(|t| t.word == "passer"))
+        .unwrap();
+    assert!(
+        passer
+            .examples
+            .iter()
+            .any(|x| x.source == qamus_core::ExampleSource::Tatoeba)
+    );
+    // An author recorded as \N is NULL, not the literal string.
+    assert!(
+        tatoeba(&senses)
+            .chain(e.more_examples.iter())
+            .all(|x| x.author.as_deref() != Some("\\N"))
+    );
+}
+
+#[test]
+fn tatoeba_headword_only_pairs_and_caps() {
+    let b = with_tatoeba("thead");
+    let p = &b.pack;
+    let e = p
+        .bilingual(&hit(p, "run", "en"), &lang("fr"))
+        .unwrap()
+        .unwrap();
+    // Capped at 5 per headword; there are more than 5 candidates in the data.
+    assert_eq!(e.more_examples.len(), 5, "{:#?}", e.more_examples);
+    for x in &e.more_examples {
+        assert_eq!(x.matched, qamus_core::Matched::Headword);
+        assert_eq!(x.source, qamus_core::ExampleSource::Tatoeba);
+        assert!(x.translation.is_some());
+        assert!(x.translation_author.is_some() && x.tatoeba_translation_id.is_some());
+        assert!(x.tatoeba_id.is_some());
+    }
+    // At least one has a real author on both sides.
+    assert!(
+        e.more_examples
+            .iter()
+            .any(|x| x.author.is_some() && x.translation_author.is_some())
+    );
+    // Pairs over 200 characters are skipped.
+    let conn = rusqlite::Connection::open(&b.path).unwrap();
+    let long: i64 = conn
+        .query_row(
+            "SELECT COUNT(*) FROM examples WHERE source = 'tatoeba' AND (length(text) > 200 OR length(translation) > 200)",
+            [],
+            |r| r.get(0),
+        )
+        .unwrap();
+    assert_eq!(long, 0);
+    // Caps on every key: 2 per translation row, 5 per headword-only key.
+    let over: i64 = conn
+        .query_row(
+            "SELECT COUNT(*) FROM (SELECT COUNT(*) n FROM examples WHERE source='tatoeba' \
+             AND matched='translation' GROUP BY translation_id, text_lang HAVING n > 2)",
+            [],
+            |r| r.get(0),
+        )
+        .unwrap();
+    assert_eq!(over, 0);
+    let over: i64 = conn
+        .query_row(
+            "SELECT COUNT(*) FROM (SELECT COUNT(*) n FROM examples WHERE source='tatoeba' \
+             AND matched='headword' GROUP BY section_id, text_lang HAVING n > 5)",
+            [],
+            |r| r.get(0),
+        )
+        .unwrap();
+    assert_eq!(over, 0);
+}
+
+#[test]
+fn tatoeba_courir_fr_en() {
+    let b = with_tatoeba("tcourir");
+    let p = &b.pack;
+    let e = p
+        .bilingual(&hit(p, "courir", "fr"), &lang("en"))
+        .unwrap()
+        .unwrap();
+    let g0 = &e.sections[0].senses[0];
+    assert!(g0.translations.iter().any(|t| t.word == "to run"));
+    let tat: Vec<_> = tatoeba(&e.sections[0].senses).collect();
+    assert!(!tat.is_empty());
+    // FR→EN: French text, English translation.
+    let on_run: Vec<_> = tatoeba(std::slice::from_ref(g0)).collect();
+    assert_eq!(on_run.len(), 2);
+    assert!(on_run.iter().any(|x| x.text == "Je cours tous les jours."));
+    assert!(
+        on_run
+            .iter()
+            .any(|x| x.translation.as_deref() == Some("I run every day."))
+    );
+    assert!(on_run.iter().all(|x| x.author.is_some()));
+    assert!(on_run.iter().all(|x| x.translation_author.is_some()));
+    // Headword-only French pairs sit in "more examples".
+    assert!(
+        e.more_examples
+            .iter()
+            .all(|x| x.matched == qamus_core::Matched::Headword)
+    );
+}
+
+#[test]
+fn no_empty_json_arrays_are_stored() {
+    let b = with_tatoeba("tnull");
+    let conn = rusqlite::Connection::open(&b.path).unwrap();
+    for (table, col) in [
+        ("translations", "labels"),
+        ("translations", "collocates"),
+        ("senses", "labels"),
+        ("senses", "domains"),
+        ("pos_sections", "forms"),
+        ("pos_sections", "ipa"),
+    ] {
+        let n: i64 = conn
+            .query_row(
+                &format!("SELECT COUNT(*) FROM {table} WHERE {col} = '[]'"),
+                [],
+                |r| r.get(0),
+            )
+            .unwrap();
+        assert_eq!(n, 0, "{table}.{col}");
+    }
+}
+
+#[test]
+fn section_forms_have_no_duplicate_spellings() {
+    let b = built("forms", true);
+    let p = &b.pack;
+    let e = p
+        .bilingual(&hit(p, "run", "en"), &lang("fr"))
+        .unwrap()
+        .unwrap();
+    for s in &e.sections {
+        let mut seen = std::collections::HashSet::new();
+        assert!(
+            s.forms.iter().all(|f| seen.insert(f.form.clone())),
+            "{:?}",
+            s.forms
+        );
+    }
 }

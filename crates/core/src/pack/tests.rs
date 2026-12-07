@@ -87,6 +87,8 @@ fn bilingual_en_fr_groups_and_merges() {
     assert_eq!(v0.examples.len(), 1);
     assert_eq!(v0.examples[0].author.as_deref(), Some("alice"));
     assert_eq!(v0.examples[0].tatoeba_id, Some(123));
+    assert_eq!(v0.examples[0].translation_author.as_deref(), Some("dora"));
+    assert_eq!(v0.examples[0].tatoeba_translation_id, Some(9123));
     assert_eq!(v0.examples[0].source, ExampleSource::Tatoeba);
     let v1 = &verb.senses[1];
     assert_eq!(v1.labels, ["informal", "figurative"]);

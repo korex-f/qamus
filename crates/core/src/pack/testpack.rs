@@ -65,15 +65,15 @@ INSERT INTO translations (id, section_id, sense_id, group_ord, ord, indicator, t
   (9,4,9,0,0,NULL,'en','run','run',NULL,NULL,NULL,NULL,'gloss',9),
   (10,4,9,0,1,NULL,'en','race','race',NULL,NULL,NULL,NULL,'gloss',9);
 
-INSERT INTO examples (id, sense_id, translation_id, section_id, ord, text, text_lang, translation, source, matched, tatoeba_id, author) VALUES
-  (1,NULL,4,2,0,'He runs every morning.','en','Il court tous les matins.','tatoeba','translation',123,'alice'),
-  (2,7,7,3,0,'Il court vite.','fr','He runs fast.','wiktionary','translation',NULL,NULL),
-  (3,NULL,NULL,2,0,'I run daily.','en','Je cours tous les jours.','tatoeba','headword',456,'bob'),
-  (4,NULL,NULL,1,0,'It was a long run.','en','C''était une longue course.','tatoeba','headword',789,'carol'),
-  (5,NULL,3,1,0,'La course a commencé.','fr','The race began.','wiktionary','translation',NULL,NULL),
-  (6,3,NULL,NULL,0,'The kids run.','en',NULL,'wiktionary','sense',NULL,NULL),
+INSERT INTO examples (id, sense_id, translation_id, section_id, ord, text, text_lang, translation, source, matched, tatoeba_id, author, tatoeba_tr_id, tr_author) VALUES
+  (1,NULL,4,2,0,'He runs every morning.','en','Il court tous les matins.','tatoeba','translation',123,'alice',9123,'dora'),
+  (2,7,7,3,0,'Il court vite.','fr','He runs fast.','wiktionary','translation',NULL,NULL,NULL,NULL),
+  (3,NULL,NULL,2,0,'I run daily.','en','Je cours tous les jours.','tatoeba','headword',456,'bob',9456,'erin'),
+  (4,NULL,NULL,1,0,'It was a long run.','en','C''était une longue course.','tatoeba','headword',789,'carol',NULL,NULL),
+  (5,NULL,3,1,0,'La course a commencé.','fr','The race began.','wiktionary','translation',NULL,NULL,NULL,NULL),
+  (6,3,NULL,NULL,0,'The kids run.','en',NULL,'wiktionary','sense',NULL,NULL,NULL,NULL),
   -- untranslated example hanging on a translation: hidden from bilingual()
-  (7,NULL,4,2,1,'Run, Forrest!','en',NULL,'wiktionary','translation',NULL,NULL);
+  (7,NULL,4,2,1,'Run, Forrest!','en',NULL,'wiktionary','translation',NULL,NULL,NULL,NULL);
 
 INSERT INTO synonyms (section_id, sense_id, word) VALUES
   (2,3,'sprint'),(2,3,'dash'),(2,4,'dash'),(2,4,'operate');

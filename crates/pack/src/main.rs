@@ -39,6 +39,13 @@ enum Cmd {
         /// Read at most N lines per input.
         #[arg(long)]
         limit: Option<usize>,
+        /// Directory with the decompressed Tatoeba exports (run `bunzip2` first):
+        /// eng_sentences_detailed.tsv, fra_sentences_detailed.tsv, eng-fra_links.tsv.
+        #[arg(long)]
+        tatoeba_dir: Option<PathBuf>,
+        /// Tatoeba export date, recorded in pack_meta.
+        #[arg(long, default_value = "unknown")]
+        tatoeba_date: String,
     },
 }
 
@@ -52,6 +59,8 @@ fn main() -> Result<()> {
             version,
             no_collocates,
             limit,
+            tatoeba_dir,
+            tatoeba_date,
         } => {
             let stats = build(&BuildOptions {
                 en,
@@ -61,6 +70,8 @@ fn main() -> Result<()> {
                 version,
                 collocates: !no_collocates,
                 limit,
+                tatoeba_dir,
+                tatoeba_date,
             })?;
             print!("{stats}");
         }

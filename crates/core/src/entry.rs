@@ -90,6 +90,11 @@ pub struct ExamplePair {
     pub author: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub tatoeba_id: Option<i64>,
+    /// Author of the translation sentence (Tatoeba pairs only).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub translation_author: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub tatoeba_translation_id: Option<i64>,
 }
 
 /// One numbered sense of a bilingual entry: a translation group.

@@ -103,8 +103,10 @@ CREATE TABLE examples (
   translation TEXT,
   source TEXT NOT NULL CHECK (source IN ('wiktionary','tatoeba')),
   matched TEXT NOT NULL CHECK (matched IN ('sense','translation','headword')),
-  tatoeba_id INTEGER,
-  author TEXT
+  tatoeba_id INTEGER,        -- id of `text` on Tatoeba
+  author TEXT,               -- author of `text`
+  tatoeba_tr_id INTEGER,     -- id of `translation` on Tatoeba
+  tr_author TEXT             -- author of `translation`
 );
 CREATE INDEX examples_sense ON examples (sense_id);
 CREATE INDEX examples_tr ON examples (translation_id);

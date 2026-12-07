@@ -8,6 +8,7 @@ pub mod english;
 pub mod french;
 pub mod kaikki;
 pub mod senses;
+pub mod tatoeba;
 pub mod text;
 
 use std::fs::File;
@@ -29,6 +30,12 @@ Citation: Tatu Ylonen, \"Wiktextract: Wiktionary as Machine-Readable Structured 
 Proceedings of the 13th Conference on Language Resources and Evaluation (LREC 2022), pp. 1317-1325. \
 Changes: entries were filtered, restructured and merged into an SQLite pack.";
 pub const LICENSE: &str = "CC BY-SA 4.0";
+/// Added to `license` when Tatoeba sentences are included.
+pub const TATOEBA_LICENSE: &str = "; Tatoeba sentences: CC BY 2.0 FR";
+/// Added to `attribution` when Tatoeba sentences are included.
+pub const TATOEBA_ATTRIBUTION: &str = " Example sentences: Tatoeba (https://tatoeba.org), \
+licensed CC BY 2.0 FR; each sentence is credited to its author (the author and translation_author \
+columns of the examples table).";
 
 #[derive(Debug, Clone)]
 pub struct BuildOptions {
@@ -39,6 +46,10 @@ pub struct BuildOptions {
     pub version: String,
     pub collocates: bool,
     pub limit: Option<usize>,
+    /// Directory with the decompressed Tatoeba TSV exports (optional).
+    pub tatoeba_dir: Option<PathBuf>,
+    /// Tatoeba export date, recorded in `pack_meta`.
+    pub tatoeba_date: String,
 }
 
 #[derive(Debug, Default)]
@@ -49,6 +60,7 @@ pub struct Stats {
     /// `(origin, rows)` of the translations table.
     pub origins: Vec<(String, i64)>,
     pub stub_forms_resolved: usize,
+    pub tatoeba: Option<tatoeba::TatoebaStats>,
     pub elapsed_secs: f64,
     pub bytes_in: u64,
     pub bytes_out: u64,
@@ -84,6 +96,9 @@ impl std::fmt::Display for Stats {
             "form-of stubs resolved to lemmas: {}",
             self.stub_forms_resolved
         )?;
+        if let Some(t) = &self.tatoeba {
+            write!(f, "{t}")?;
+        }
         writeln!(
             f,
             "elapsed: {:.1}s; input {} bytes, pack {} bytes (ratio {:.2})",
@@ -230,6 +245,11 @@ pub fn build(opts: &BuildOptions) -> Result<Stats> {
 
     stats.stub_forms_resolved = db.resolve_stubs()?;
 
+    // Pass 3: Tatoeba, reading the lexicon from the pack being built.
+    if let Some(dir) = &opts.tatoeba_dir {
+        stats.tatoeba = Some(tatoeba::run(&db, dir)?);
+    }
+
     // Metadata.
     for l in [("en", "English", "English"), ("fr", "French", "Français")] {
         db.conn.execute(
@@ -248,8 +268,17 @@ pub fn build(opts: &BuildOptions) -> Result<Stats> {
     db.meta("version", &opts.version)?;
     db.meta("built_at", &rfc3339_utc(now))?;
     db.meta("sources", &serde_json::to_string(&sources)?)?;
-    db.meta("license", LICENSE)?;
-    db.meta("attribution", ATTRIBUTION)?;
+    if opts.tatoeba_dir.is_some() {
+        db.meta("license", &format!("{LICENSE}{TATOEBA_LICENSE}"))?;
+        db.meta(
+            "attribution",
+            &format!("{ATTRIBUTION}{TATOEBA_ATTRIBUTION}"),
+        )?;
+        db.meta("tatoeba_export", &opts.tatoeba_date)?;
+    } else {
+        db.meta("license", LICENSE)?;
+        db.meta("attribution", ATTRIBUTION)?;
+    }
 
     for t in [
         "headwords",

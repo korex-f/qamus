@@ -542,7 +542,7 @@ impl Pack {
     /// Examples selected by `clause` (one `?1` parameter), in `ord` order.
     fn examples_where(&self, clause: &str, id: i64) -> Result<Vec<ExamplePair>, Error> {
         let sql = format!(
-            "SELECT text, translation, source, matched, author, tatoeba_id FROM examples WHERE {clause} ORDER BY ord, id"
+            "SELECT text, translation, source, matched, author, tatoeba_id, tr_author, tatoeba_tr_id FROM examples WHERE {clause} ORDER BY ord, id"
         );
         let rows = self
             .conn
@@ -582,10 +582,10 @@ impl Pack {
         let ex_rows = self
             .conn
             .prepare_cached(
-                "SELECT text, translation, source, matched, author, tatoeba_id, sense_id FROM examples \
+                "SELECT text, translation, source, matched, author, tatoeba_id, tr_author, tatoeba_tr_id, sense_id FROM examples \
                  WHERE sense_id IN (SELECT id FROM senses WHERE section_id = ?1) ORDER BY ord, id",
             )?
-            .query_map([section_id], |r| Ok((example_row(r)?, r.get::<_, i64>(6)?)))?
+            .query_map([section_id], |r| Ok((example_row(r)?, r.get::<_, i64>(8)?)))?
             .collect::<Result<Vec<_>, _>>()?;
         for (row, sid) in ex_rows {
             examples.entry(sid).or_default().push(row.into_pair()?);
@@ -658,6 +658,8 @@ struct ExampleRow {
     matched: String,
     author: Option<String>,
     tatoeba_id: Option<i64>,
+    tr_author: Option<String>,
+    tatoeba_tr_id: Option<i64>,
 }
 
 fn example_row(r: &rusqlite::Row<'_>) -> rusqlite::Result<ExampleRow> {
@@ -668,6 +670,8 @@ fn example_row(r: &rusqlite::Row<'_>) -> rusqlite::Result<ExampleRow> {
         matched: r.get(3)?,
         author: r.get(4)?,
         tatoeba_id: r.get(5)?,
+        tr_author: r.get(6)?,
+        tatoeba_tr_id: r.get(7)?,
     })
 }
 
@@ -689,6 +693,8 @@ impl ExampleRow {
             },
             author: self.author.filter(|s| !s.is_empty()),
             tatoeba_id: self.tatoeba_id,
+            translation_author: self.tr_author.filter(|s| !s.is_empty()),
+            tatoeba_translation_id: self.tatoeba_tr_id,
         })
     }
 }
