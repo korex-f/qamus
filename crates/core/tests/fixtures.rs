@@ -42,10 +42,24 @@ fn run_english_has_subsenses_and_clean_examples() {
         "{:?}",
         first.subsenses[0]
     );
+    // Examples moved from the aggregating parent to the child they belong to.
+    assert!(first.examples.is_empty(), "{:?}", first.examples);
     assert_eq!(
-        first.examples[0].text,
+        first.subsenses[0].examples[0].text,
         "Run, and you might still catch the train!"
     );
+    // Children are no longer repeated as top-level senses.
+    let top: Vec<&str> = verb.senses.iter().map(|s| s.gloss.as_str()).collect();
+    assert!(
+        !top.contains(&"To go at a fast pace; to move quickly."),
+        "{top:?}"
+    );
+    assert!(top.contains(&"To flow."), "{top:?}");
+    assert!(
+        top.contains(&"To fuse; to shape; to mould; to cast."),
+        "{top:?}"
+    );
+    assert_eq!(first.subsenses.len(), 16, "{:#?}", first.subsenses);
     // No markup survives anywhere.
     for e in &entries {
         for s in &e.senses {
