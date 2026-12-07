@@ -1,0 +1,27 @@
+[package]
+name = "qamus"
+description = "Multi-language (English, French, Arabic) dictionary for the terminal"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+authors.workspace = true
+readme = "../../README.md"
+keywords = ["dictionary", "wiktionary", "arabic", "french", "cli"]
+categories = ["command-line-utilities", "text-processing"]
+
+[[bin]]
+name = "qamus"
+path = "src/main.rs"
+
+[dependencies]
+qamus-core.workspace = true
+serde_json.workspace = true
+clap.workspace = true
+anstream.workspace = true
+anstyle.workspace = true
+anyhow.workspace = true
+
+[lints]
+workspace = true
