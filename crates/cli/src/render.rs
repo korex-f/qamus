@@ -40,6 +40,9 @@ const MAX_MORE_EXAMPLES: usize = 5;
 const MAX_LABELS: usize = 3;
 /// Domain labels shown per sense.
 const MAX_DOMAINS: usize = 2;
+/// Regional/geographic labels (capitalised: "US", "West Virginia") shown per
+/// sense; more are cut with "…".
+const MAX_REGIONS: usize = 2;
 
 pub struct Renderer {
     langs: Vec<LanguageInfo>,
@@ -420,8 +423,16 @@ fn translations_text(items: &[TranslationItem]) -> String {
 /// Register labels (one colour) then domains (another), each preceded by two spaces.
 fn labels_text(labels: &[String], domains: &[String]) -> String {
     let mut s = String::new();
-    for l in labels.iter().take(MAX_LABELS) {
+    let is_region = |l: &&String| l.chars().next().is_some_and(char::is_uppercase);
+    for l in labels.iter().filter(|l| !is_region(l)).take(MAX_LABELS) {
         let _ = write!(s, "  {REGISTER}{l}{REGISTER:#}");
+    }
+    let regions: Vec<&String> = labels.iter().filter(is_region).collect();
+    for l in regions.iter().take(MAX_REGIONS) {
+        let _ = write!(s, "  {REGISTER}{l}{REGISTER:#}");
+    }
+    if regions.len() > MAX_REGIONS {
+        let _ = write!(s, " {REGISTER}…{REGISTER:#}");
     }
     for d in domains.iter().take(MAX_DOMAINS) {
         let _ = write!(s, "  {DOMAIN}{}{DOMAIN:#}", title_case(d));

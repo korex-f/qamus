@@ -363,3 +363,78 @@ fn renders_overview_and_notice() {
     assert!(text.contains("No offline data installed"));
     assert!(text.trim_end().ends_with("More: --fr  --def"));
 }
+
+#[test]
+fn senses_are_numbered_by_position() {
+    // Group ordinals in the pack can have gaps; the display never does.
+    let mut e = entry("run", "en", "fr");
+    e.sections.push(BilingualSection {
+        pos: "noun".into(),
+        pos_label: "noun".into(),
+        forms: vec![],
+        senses: vec![
+            sense(None, vec![item("a", None)], Origin::Table),
+            sense(None, vec![item("b", None)], Origin::Table),
+            sense(None, vec![item("c", None)], Origin::Table),
+        ],
+    });
+    let text = plain(Renderer::new(vec![]).bilingual(&e));
+    assert!(text.contains("  1  a;"), "{text}");
+    assert!(text.contains("  2  b;"), "{text}");
+    assert!(text.contains("  3  c;"), "{text}");
+    assert!(!text.contains("  4  "), "{text}");
+
+    let def = |g: &str| DefinitionSense {
+        gloss: g.into(),
+        labels: vec![],
+        domains: vec![],
+        qualifier: None,
+        examples: vec![],
+        subsenses: vec![],
+    };
+    let d = DefinitionEntry {
+        schema: 2,
+        query: "run".into(),
+        headword: "run".into(),
+        lang: code("en"),
+        match_kind: MatchKind::Exact,
+        pronunciations: vec![],
+        sections: vec![DefinitionSection {
+            pos: "noun".into(),
+            pos_label: "noun".into(),
+            forms: vec![],
+            senses: vec![def("one"), def("two"), def("three")],
+            synonyms: vec![],
+        }],
+        pack: Some(e.pack.clone()),
+        source: "pack".into(),
+        provenance: None,
+    };
+    let text = plain(Renderer::new(vec![]).definition(&d));
+    assert!(text.contains("  1  one") && text.contains("  2  two") && text.contains("  3  three"));
+}
+
+#[test]
+fn regional_labels_are_capped_with_an_ellipsis() {
+    let mut s = sense(None, vec![item("x", None)], Origin::Table);
+    s.labels = ["informal", "Pennsylvania", "West Virginia", "Ohio"]
+        .map(String::from)
+        .to_vec();
+    let mut e = entry("run", "en", "fr");
+    e.sections.push(BilingualSection {
+        pos: "noun".into(),
+        pos_label: "noun".into(),
+        forms: vec![],
+        senses: vec![s],
+    });
+    let text = plain(Renderer::new(vec![]).bilingual(&e));
+    assert!(
+        text.contains("x;") || text.contains("  informal  Pennsylvania  West Virginia …;"),
+        "{text}"
+    );
+    assert!(
+        text.contains("informal  Pennsylvania  West Virginia …;"),
+        "{text}"
+    );
+    assert!(!text.contains("Ohio"));
+}
