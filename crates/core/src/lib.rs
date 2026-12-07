@@ -3,9 +3,19 @@
 //! Front-ends (CLI, TUI, GTK, Walker) talk only to [`Dictionary`]; no lookup
 //! logic lives in UI code. See CLAUDE.md for the architecture.
 //!
+//! ```no_run
+//! use qamus_core::{Cache, Dictionary, LookupOptions, WiktionarySource};
+//!
+//! let mut dict = Dictionary::new(Cache::open_default()?, vec![Box::new(WiktionarySource::new())]);
+//! if let Some(result) = dict.lookup("كِتَاب", &LookupOptions::default())? {
+//!     println!("{}", serde_json::to_string_pretty(&result).unwrap());
+//! }
+//! # Ok::<(), qamus_core::Error>(())
+//! ```
 
 pub mod bidi;
 pub mod cache;
+pub mod dictionary;
 pub mod html;
 pub mod model;
 pub mod normalize;
@@ -13,6 +23,7 @@ pub mod paths;
 pub mod source;
 
 pub use cache::{Cache, Stats, Ttl};
+pub use dictionary::{Dictionary, LookupOptions, TranslateOptions};
 pub use model::*;
 pub use source::{Source, SourceError, SourceKind, WiktionarySource};
 
