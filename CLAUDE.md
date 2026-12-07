@@ -1,88 +1,206 @@
 # qamus: notes for contributors and coding agents
 
-qamus (قاموس, "dictionary") is a multi-language (English, French, Arabic) dictionary for Linux, written in Rust. It ships as distro packages (AUR first). Desktop integrations such as Omarchy, Hyprland and Walker are an optional add-on. See ROADMAP.md for the phases.
+qamus is an English↔French contextual bilingual dictionary for Linux, written in Rust. Entries follow the Oxford-Hachette layout (EN→FR and FR→EN), and `qamus run` gives a Spotlight-like overview. Data comes mainly from an offline `en-fr` data pack built from Kaikki (wiktextract) and Tatoeba. The Wiktionary REST API is an online fallback for definitions only. It ships as distro packages (AUR first). Desktop integrations (Omarchy, Hyprland, Walker) are optional add-ons. See ROADMAP.md for the plan.
 
-## Architecture
+Status markers: "(planned, step N)" refers to the execution-order steps in ROADMAP.md ("Now"). Anything without a marker exists in the repo today. Today that means the Phase 1 online REST CLI. The scope change (step 0) only touched the docs.
+
+## Overview and architecture
 
 ```
-crates/core   qamus-core (lib)   all logic: sources, cache, normalization, models
-crates/cli    qamus (bin)        argument parsing + rendering only
-crates/gtk    qamus-gtk (bin)    LATER (Phase 4)
-integrations/                    LATER (Phase 3): Walker/Elephant provider, Hyprland bind
-packaging/aur/<pkg>/             PKGBUILDs (qamus now; -bin, -gtk, -omarchy later)
+crates/core   qamus-core (lib)  models, pack reader (SQLite), entry/overview assembly,
+                                REST fallback source, normalization, pack install
+crates/cli    qamus (bin)       argument parsing and rendering only (OH layout, overview cards, pager)
+crates/pack   qamus-pack (bin)  streaming Kaikki + Tatoeba importer that builds the en-fr pack
+                                (planned, step 3). NOT shipped to users.
+packaging/aur/<pkg>/            PKGBUILDs (qamus now; -bin, -gtk, -omarchy later)
 ```
 
-**Rule: no lookup logic in front-ends.** Every UI calls `qamus_core::Dictionary` (`lookup`, `translate`) and renders the result. Normalization, fallback order, caching, language filtering and translation filtering all live in core. If a front-end needs something, add it to core.
+**Rule: no lookup or assembly logic in front-ends.** Core returns a fully structured `BilingualEntry` or `Overview` (planned, step 2), and front-ends only render it. Normalization, fallback order, caching, language detection, sense grouping and example matching all live in core (or in the importer, at build time). If a front-end needs something, add it to core.
 
-Data flow for `Dictionary::lookup(query, opts)`:
+Where data lives:
+- Packs: `$XDG_DATA_HOME/qamus/packs/<name>.sqlite` (default `~/.local/share/qamus/packs/`). These are data, not cache.
+- REST cache: `$XDG_CACHE_HOME/qamus/cache.sqlite3` (default `~/.cache/qamus/`). Definitions only, with a TTL, in a slimmed-down version of today's schema (planned, step 1). Today the file is `qamus.sqlite3` and holds the old wide schema. Nothing has shipped, so migrations restart at `0001`.
 
-1. `dictionary::candidates()` produces the titles to try, in order: exact → tashkeel/tatweel stripped → lowercased → Arabic-folded (only with `--fold`). Duplicates are dropped.
-2. For each candidate, each `Source` is tried. Online sources go through the cache first (`fetch()`):
-   - a fresh row is served as is;
-   - otherwise the source is fetched and the result stored, including not-found results (negative cache);
-   - if the source is unreachable or rate limited and a stale row exists, the stale row is served with `stale: true`.
-3. The first candidate whose entries include a requested language wins. The result records `resolved` and `match`, so UIs can say "searched without diacritics".
+Data flow for a query (planned, step 2/5; today only the REST path exists):
 
-`translate()` works the same way, using the source's translation tables.
+1. **Normalize.** Build the candidate keys: exact, then NFD + strip combining marks + lowercase.
+2. **Pack lookup.** Match `headwords(word_norm, lang)` in each installed pack. The source language is auto-detected from where the headword exists. A word found in both languages (for example "course") yields results for each.
+3. **REST fallback.** Only if no pack is installed or the pack has no entry. Definitions only, through the cache (a fresh row is served as is; not-found results are cached negatively; a stale row is served with `stale: true` when offline or rate limited).
 
-### Sources (`core/src/source/`)
+### REST source (`core/src/source/wiktionary.rs`)
 
-- The `Source` trait has `id`, `kind` (Online/Offline), `lookup(title)`, and optionally `translations(title)`. The Wiktionary REST source and the future Kaikki offline source both implement it.
-- `wiktionary.rs`:
-  - Definitions come from `GET https://en.wiktionary.org/api/rest_v1/page/definition/{title}`. The response is JSON keyed by language code; only `en`/`fr`/`ar` are read. The `other` bucket (dialects etc.) is ignored. 404 means not found.
-  - Translations come from the action API's page wikitext, parsed in `wikitext.rs`. That covers `{{trans-top}}`/`{{t+|fr|…}}` blocks, `{{trans-see}}` pointers, and `{{see translation subpage|POS}}`, which makes the source fetch `{title}/translations`.
-- Known upstream limits:
-  - The REST API drops usage labels ("transitive" arrives as an empty span).
-  - All glosses are English, because this is en.wiktionary.
-  - Reverse FR/AR → EN goes through the `translations_rev` index once Kaikki data lands.
+- `GET https://en.wiktionary.org/api/rest_v1/page/definition/{title}`. The response is JSON keyed by language code. 404 means not found. Glosses are in English because this is en.wiktionary.
+- Known upstream limit: the REST API drops usage labels ("transitive" arrives as an empty span).
 - HTTP: `ureq`, blocking.
   - **Every request must send `wiktionary::USER_AGENT`** (Wikimedia policy: descriptive, with a contact URL).
-  - Timeouts are 5s to connect and 15s total.
-  - 429 (or 503 with Retry-After) maps to `RateLimited`, and network failures map to `Offline`. There is no automatic retry loop.
+  - Timeouts are 5s connect and 15s total.
+  - 429 (or 503 with Retry-After) maps to `RateLimited`; network failures map to `Offline`. There is no automatic retry loop.
+- Sense-level translations from wikitext are gone (planned removal, step 1). Kaikki supersedes them.
 
-### Arabic
+## Languages
 
-- `normalize.rs`:
-  - `strip_arabic_marks` removes U+064B–U+0652, U+0670 and tatweel U+0640.
-  - `fold_arabic` (أ/إ/آ/ٱ→ا, ى→ي, ة→ه) and `fold_variants` are **opt-in only** (`--fold`), because they can change meaning. `fold_variants` expands a folded query back into plausible canonical spellings (initial ا→أ/إ/آ, final ه→ة, final ي→ى, at most 8), because online titles keep the canonical letters.
-  - `search_key` = cleaned + stripped + lowercase. It is used for every `*_norm` column.
-- `bidi.rs::isolate_rtl` wraps Arabic runs in FSI/PDI for plain-text UIs (CLI, TUI). GUIs must not use it, because toolkits do their own bidi.
+(Planned, step 1.) The design is language-agnostic. Nothing in code is hard-coded to en/fr.
 
-## Cache schema
+- `LangCode(String)` replaces the old `Lang` enum. It is a validated BCP-47-like code.
+- Names and text direction come from the pack's `languages` table (`code, name, native_name, direction ltr|rtl`), plus a small built-in fallback list for when no pack is installed.
+- `--fr`, `--en` (and any later `--xx`) are rewritten to `--to xx` by the `normalize_args` pre-pass, but only when the code is in an installed pack. No per-language flags exist in clap.
+- Search normalization is generic: exact match first, then NFD + drop combining marks + lowercase ("eleve" finds "élève"). This uses `unicode-normalization`. Anything language-specific (for example tatweel) would be per-language config in the `languages` row or code, not global.
+- Adding a language means building a pack and adding a `languages` row, with no code rewrite. See ROADMAP.md "Future languages".
 
-The file is `$XDG_CACHE_HOME/qamus/qamus.sqlite3` (default `~/.cache/qamus/`). The schema is in `crates/core/migrations/NNNN_*.sql`, which `cache.rs` embeds and applies in order. `PRAGMA user_version` records the last migration applied. **Never edit a shipped migration: add a new file and append it to `MIGRATIONS`.**
+## Data sources (verified 2026-12-07)
 
-| table | holds |
+Items marked UNVERIFIED were not confirmed against primary sources.
+
+### Kaikki (wiktextract output of en.wiktionary)
+
+Dump: enwiktionary 2026-10-01, extracted 2026-10-30. Updated about weekly.
+
+| file | size |
 |---|---|
-| `sources` | One row per provider/dataset: `wiktionary`, `wiktionary/translations`, later `kaikki-fr`. `kind` is `online` (TTL cache) or `offline` (installed pack). |
-| `entries` | word × lang × POS (× etymology). `word` is the upstream title; `word_norm = search_key(word)` is indexed with `lang`. |
-| `senses` | A sense tree (`parent_id`) holding REST sub-senses and Kaikki nested glosses. `tags` is a JSON array. |
-| `examples` | Per sense, with an optional English `translation`. |
-| `translations` | Hang off an English `entries` row, ordered by `group_ord`/`ord`. `sense_hint` is the trans-top gloss. `target_word_norm` is indexed for reverse lookups. A `target_lang='en'` row with tags `["see"]` is a `{{trans-see}}` pointer. |
-| `lookups` | Online bookkeeping per (source, exact title): `found`/`not_found` + `fetched_at`. This is where the TTL lives (found 30 days, not found 1 day). |
+| `https://kaikki.org/dictionary/English/kaikki.org-dictionary-English.jsonl` | 3.43 GB (.gz 534 MB), about 1.8M entries |
+| `https://kaikki.org/dictionary/French/kaikki.org-dictionary-French.jsonl` | 593 MB (.gz 59 MB), about 461k entries |
+| `https://kaikki.org/dictionary/raw-wiktextract-data.jsonl.gz` (all languages) | 3.08 GB gz |
 
-Why it looks like this:
+- "English" and "French" mean the language of the **headword**, with glosses in English. (The fr.wiktionary edition at `downloads/fr/fr-extract.jsonl.gz` is a different thing and is not used.)
+- Format: one JSON object per line, UTF-8. The largest line seen is 325 KB ("run", verb). Entry order is Wiktionary page id, not alphabetical, and the head of the English file has very large entries.
+- The per-language files are marked **deprecated ("will be removed in the near future")**, but only they carry sense-level `translations` and `senses[].id` (the postprocessed format). The raw all-language dump is the recommended processing input. The importer accepts both, filtering the raw dump by `lang_code`. That the raw dump has the same record schema is UNVERIFIED until the importer is built. The older per-word pages (`.../meaning/<c>/<c2>/<word>.jsonl`) use a flat format with no sense ids, no sense-level translations and no `_dis1`. Do not use them as fixtures.
+- Lemmas: about 890k English lemmas (about 50% of English entries; the rest are inflected-form stubs) and about 100k French lemmas (about 22% of French entries, by the category count; 38% in a line sample). About 73k English pages have French translation tables (about 8% of English lemmas).
 
-- **Kaikki-ready.** entry → sense → example → translation mirrors a wiktextract JSONL line (`word`, `lang_code`, `pos`, `etymology_number`, `senses[].glosses/tags/examples`, `translations[]`). An importer is therefore a straight row mapping into the same tables, and `extra` (JSON) holds forms/sounds without a migration. Both sources are read the same way.
-- **Provenance per row.**
-  - `cache clear` deletes `sources WHERE kind='online'`, which cascades to everything else and leaves installed packs untouched.
-  - Uninstalling a pack is one cascading delete.
-  - A refresh is one transaction: delete that source's `entries` for the title, insert the new rows, upsert `lookups`.
-- **Translations are stored per English entry, not per pair.** So "run (verb) → courir" is natural, and the reverse direction is just an index (`translations_rev`) rather than duplicated rows.
-- **Diacritic-insensitive search is a property of the data** (`word_norm`), not only of the online fallback. Offline packs get it for free.
-- **Later:** FTS5/prefix search for TUI/GTK autocomplete will be a new migration.
+Fields the importer reads (everything else, such as etymology, audio URLs, categories and descendants, is never materialised):
 
-## The `--json` contract
+- **Top level:** `word`, `pos`, `lang_code`, `etymology_number` (only present when there is more than one etymology), `head_templates[].expansion` (for example "maison f (plural maisons)"), `forms[]`, `sounds[]`, `senses[]`, `translations[]` (English entries), `synonyms[]`.
+- **`forms[]`:** `{form, tags[], source?}`. Useful tags: `past`, `participle`, `present`, `plural`, `feminine`. Drop rows whose tags contain table-tags, inflection-template or multiword-construction. French verbs carry about 62 conjugation rows with `source: "conjugation"`.
+- **`sounds[]`:** `{ipa, tags[]}`. `ipa` and audio live in separate objects. English tags are accents such as `Received-Pronunciation` and `General-American`; one IPA often carries both. French IPA has no accent tags.
+- **`senses[]`:**
+  - `glosses[]`: the first items may be parent glosses; **the last item is the sense's own text**. `raw_glosses` is the same with the leading label.
+  - `tags` (grammar and register: transitive, intransitive, slang, colloquial, figuratively, obsolete, rare, feminine, masculine, invariable, `in-plural`...), `raw_tags` (unnormalised labels), `topics` (domain: nautical, sports, ...), `qualifier` (free text label).
+  - `examples[]`: `{text, type: "example"|"quotation", translation?, english?, ref?}`. `ref` appears only on quotations. `translation` equals `english` in samples.
+  - `synonyms[]` (`{word, sense?, tags?}`), `id` (opaque string, **postprocessed format only**; for example `en-run-en-verb-4acunXz3`).
+  - `translations[]` (postprocessed format only).
+- **`translations[]`** (on English entries, at sense level or at top level): `lang_code` (`code` duplicates it), `word` (absent on some note-only rows), `sense` (the trans-top label, for example "to move quickly on two feet"), `tags` (gender: `masculine`, `feminine`, `plural`, combinations, occasionally `informal`), `note` (free text), `roman`. In the postprocessed format, `_dis1` is a space-separated list of per-sense scores, one number per sense. It is **undocumented: treat it as a heuristic.**
 
-`--json` output is what Walker and Hyprland scripts consume. The serde derives in `core/src/model.rs` **are** the contract.
+Facts that shape the design:
 
-- Top level: `schema` (currently 1), `found`, `query`, `resolved`, `match` (`exact|diacritics_stripped|lowercased|folded`), `source`, `cached`, `stale` and `fetched_at`.
-- Lookup results add `languages[{code,name,entries[{pos,pos_label,senses[{gloss,tags?,examples?,subsenses?}]}]}]` and optionally `translations`.
-- Translate results add `targets` and `groups[{pos,pos_label,sense,translations[{lang,word,alt?,roman?,gender?}],see?}]`.
-- Not found: `{"schema":1,"found":false,"query":…}`, exit 1.
-- Errors: `{"schema":1,"found":false,"error":{"kind":"offline|rate_limited|http|parse|cache|other","message":…}}`, exit 2.
+- **Translations link to senses only by containment** (the object sits inside `senses[i].translations`, with no id reference) **or by gloss text** (`translations[].sense`). The `sense` label is not equal to the sense's glosses (2 of 12 equal on "run"), and `senseid` never matches it.
+- **Attachment is partial.** On "run", 8 of 12 French rows are sense-attached. Even "to run" = courir is left top-level, with `_dis1` pointing at the right sense. Over a prefix sample, 88% of French translations were attached.
+- **English examples never carry French** (0 of 1,989 random and 6,861 prefix examples). The few `translation`/`english` values on English entries are modern-English renderings of archaic quotes, with some junk.
+- **French examples usually carry English** (about 80%: 4,205 of 5,105 in the prefix sample, 357 of 451 random).
+- French sense glosses are short English equivalents ("house", "to run"), which is what makes the reverse index work.
+- Gender appears both in sense tags and in the `head_templates` expansion.
+- Wiktionary text is CC BY-SA 4.0 and GFDL. Entries may embed third-party quotations (`type: "quotation"`) under other terms.
 
-**Adding an optional field is fine. Renaming, removing or retyping a field requires bumping `JSON_SCHEMA_VERSION`** and noting it in the README.
+### Tatoeba (sampled from the 2026-12-05 export; exports refresh every Saturday)
+
+Base URL `https://downloads.tatoeba.org/exports/per_language/`:
+
+| file | size (bz2) | columns (TSV) |
+|---|---|---|
+| `eng/eng_sentences_detailed.tsv.bz2` | 35 MB | `id, lang, text, username, date_added, date_last_modified` (username and dates may be `\N`; 44,409 English sentences have no username) |
+| `fra/fra_sentences_detailed.tsv.bz2` | 15 MB | same |
+| `eng/eng-fra_links.tsv.bz2` | 2.7 MB | `eng_id, fra_id` (direct links only) |
+
+- 2,042,529 English and 732,812 French sentences. **445,361 eng-fra links** (444,854 resolve to existing rows; 339,147 distinct English and 381,617 distinct French sentences; 72,038 English sentences have more than one French translation).
+- The CC0 subsets do not intersect as pairs (0 CC0-only pairs). Do not rely on them.
+- Licence is CC BY 2.0 FR with per-author credit. See Licensing.
+
+## What the data can and cannot give the OH layout
+
+| OH element | Status | Where it comes from |
+|---|---|---|
+| Headword + IPA, BrE/AmE | mostly | `sounds[].ipa` with tags `Received-Pronunciation` / `General-American`. Often one IPA carries both tags, so we show one transcription. French IPA has no tags. |
+| POS sections A, B, C | yes | Kaikki `pos`. Verb senses are split into **transitive** and **intransitive** sections using sense tags. Senses tagged `in-plural` become "plural noun". |
+| Verb forms (pret ran, pp run) | yes | `forms[]` tags `past`, `past`+`participle`. Template and table noise is dropped. |
+| Numbered senses + sense indicator | yes, EN→FR | The translation-block label (`translations[].sense`) becomes the indicator, which is OH's role for it. |
+| Translations with gender | yes | Translation tags `masculine`/`feminine`/`plural` → m/f/pl. |
+| Register labels (informal, figurative) | English side only | English sense `tags`. French-side register is almost absent (1 in 218 translations). |
+| Domain labels (Theatre, Sport) | when attached | `topics[]` of the English sense the translation is attached to (88% of French translations in samples), but **not** "courir" for run. |
+| Collocates / subject markers `[race, distance]` | **not in data** | No structured field exists. An **experimental heuristic** pulls the parenthetical object from the attached English gloss ("To cover **(a course or a distance)** by running" → `[a course or a distance]`). It is clearly marked and can be turned off. |
+| ▸ example + translation, EN→FR | derived | English senses never carry French. Examples come from (1) French entries whose English gloss is the headword ("courir: to run" → its French examples with English translations) and (2) Tatoeba pairs. |
+| ▸ example + translation, FR→EN | yes | French `examples[]` with `translation`/`english` (about 80% have one). |
+| Synonyms (overview card) | yes | Sense-level and top-level `synonyms[]`. |
+
+**Coverage is the honest limit.** "run" has 112 English senses but only 12 French translations. EN→FR is therefore enriched by **reverse glosses**: every French lemma whose English gloss item equals the headword ("course: run, running; race") contributes a translation, with that French sense's examples. These form their own numbered senses, marked "(from French entries)", grouped by POS. This is what gives "run → course f" with real example pairs.
+
+## Pack schema (planned, step 2)
+
+File: `crates/core/migrations/pack/0001_init.sql`. Entry → pos_section → sense → translation → example, plus provenance.
+
+| table | purpose |
+|---|---|
+| `pack_meta(key, value)` | Name, version, schema, built_at, kaikki_dump, tatoeba_export, licence texts, attribution. |
+| `languages(code, name, native_name, direction)` | Language names and `ltr`/`rtl`, so nothing is hard-coded. |
+| `headwords(id, lang, word, word_norm)` | One per (lang, word); index `(word_norm, lang)`. |
+| `pos_sections(id, headword_id, ord, pos, pos_label, etym_no, head, ipa JSON, forms JSON)` | One Kaikki line. `pos_label` is 'verb' / 'transitive verb' / 'plural noun'. `ipa` is `[{ipa, accents}]`. `forms` is `[{form, tags}]`. |
+| `senses(id, section_id, parent_id, ord, gloss, labels JSON, domains JSON, qualifier, kaikki_id)` | Monolingual definition (for French entries the English gloss is the translation). `labels` hold register and grammar tags; `domains` hold topics. |
+| `translations(id, section_id, sense_id NULL, ord, indicator, target_lang, word, word_norm, gender, labels JSON, note, collocates JSON NULL, origin, origin_sense_id NULL)` | One equivalent. `sense_id` is the attached English sense if Kaikki attached it. `indicator` is the OH sense indicator. |
+| `examples(id, sense_id NULL, translation_id NULL, text, text_lang, translation, source, matched, tatoeba_id NULL, author NULL)` | Example pairs, with provenance. |
+| `synonyms(section_id, sense_id NULL, word)` | Synonyms for the overview card. |
+
+Indexes: `headwords(word_norm, lang)`, `translations(word_norm, target_lang)` (reverse lookup), `examples(translation_id)`, `examples(sense_id)`.
+
+Design rationale:
+- A `pos_section` is exactly one Kaikki line (word + pos + etymology).
+- EN→FR comes from the English side's `translations`. FR→EN comes from French entries' senses. Both render through the same OH layout.
+- `origin` (`table` | `reverse_gloss`) and `matched` (`sense` | `translation` | `headword`) make every heuristic visible to the UI and to JSON.
+- Tatoeba `author` is kept per sentence (CC BY 2.0 FR needs per-author credit).
+
+## Importer (`crates/pack`, planned steps 3 and 4)
+
+Command: `qamus-pack build`.
+
+- **Streaming.** `BufRead` over a `flate2` gz decoder, one `serde_json::from_str` per line into lean `#[derive(Deserialize)]` structs that ignore unknown fields. Never read the whole dump into memory; memory is O(one line). Inserts go in batched transactions and indexes are created at the end.
+- **Filtering.**
+  - English: lemmas only. Drop form-of stubs, but keep their `forms` for inflection lookup.
+  - French: lemmas only.
+  - At most 3 non-quotation examples per sense. Quotations are dropped (third-party licence risk, and size).
+- **Pass order:** FR → EN → Tatoeba.
+  1. French: builds the FR side and a gloss→FR-sense reverse map (a temporary table).
+  2. English: writes table translations (`origin='table'`), then attaches reverse-gloss translations (`origin='reverse_gloss'`) by matching gloss items against `^(to )?<headword>$` within the same POS.
+  3. Tatoeba.
+- **Reverse-gloss algorithm.** Split each French sense's English gloss on `;` and `,`, take each item, and strip a leading "to ". If it equals an English headword, the French lemma becomes a translation of that headword's section of the same POS. It carries `origin_sense_id` (the French sense) and brings that sense's examples.
+- **Tatoeba.** Input is `eng_sentences_detailed`, `fra_sentences_detailed` and `eng-fra_links` (about 445k pairs).
+  - **Translation-matched** (`matched='translation'`): the English side contains a form of the headword AND the French side contains a form of a specific translation (word forms from Kaikki `forms`). The pair attaches to that translation. This is reliable for distinct translations. Polysemy ("run a business" vs "run fast") can still mis-attach when one French word covers several senses.
+  - **Headword-only** (`matched='headword'`): the pair goes under "More examples", unsensed, shortest first, capped at 5 per POS.
+  - Sense-level attachment of Tatoeba pairs is not attempted beyond what a translation implies. Smarter matching is in ROADMAP.md "Ideas".
+- **Output:** `qamus-en-fr-<kaikki-date>.sqlite` → `VACUUM` → `zstd -19` → `.sqlite.zst` + `.sha256` + `manifest.json`.
+- **Build inputs** are about 600 MB of downloads (English .gz, French .gz, Tatoeba). The maintainer or CI runs the build, never users.
+- **Dependencies** `flate2` and `zstd` belong to the pack crate only.
+
+## Pack distribution and install (planned, step 5/6)
+
+- Release asset: zstd-compressed `.sqlite.zst`, plus `.sha256` and a `manifest.json`, with the pack's own LICENSE/NOTICE. GitHub Releases allow up to 2 GiB per file with no bandwidth limit.
+- `qamus data install en-fr` downloads the asset with `ureq`, verifies the sha256 (`sha2`), stream-decompresses with `ruzstd` (pure Rust, so the CLI has no C zstd), writes to a temporary file and renames atomically, then checks `pack_meta.schema`. `qamus data list|remove` manage installed packs.
+- Without a pack, `qamus run` falls back to REST definitions and explains how to install the pack.
+- Expected size: about 380 MB uncompressed (about 335 MB Kaikki plus about 45 MB Tatoeba) and **about 65–75 MB compressed**, with ±30% uncertainty until the real build (step 6), which will report the actual numbers.
+
+## JSON contract v2 (planned, step 5; finalized with the implementation)
+
+`--json` output is what Walker, Hyprland scripts and the GTK app consume. **Schema 2 replaces schema 1.** The serde derives in `core/src/model.rs` are the contract. This section describes the intended shape only.
+
+- Common top level: `schema` (2), `found`, `query`, and an error object (`kind`, `message`) with exit code 2 on errors. Not found is `found: false` with exit code 1.
+- `BilingualEntry`: the headword, its language and the target language; a list of POS sections (letter, `pos`, `pos_label`, head, IPA with accents, forms); numbered senses (gloss, indicator, labels, domains, qualifier); translations (word, gender, labels, note, collocates, `origin`, `origin_sense`); examples (text, translation, `source`, `matched`, Tatoeba id and `author`); synonyms; and attribution (pack name and version, licences).
+- `Overview`: the same headword resolution, with the three short cards (definition, synonyms, EN→FR) as structured data, per source language when a word exists in both.
+- `origin` and `matched` are always exposed so consumers can mark heuristic data.
+
+**Adding an optional field is fine. Renaming, removing or retyping a field requires bumping `JSON_SCHEMA_VERSION`** and noting it in the README. (Schema 1, which exists today, has `languages[...]`, `groups[...]` and `translations`; it goes away in step 5.)
+
+## CLI (planned, step 5)
+
+- `qamus run`: overview with three short cards (Definition: first 2 senses; Synonyms; EN→FR: first 2 senses with translations), then a hint about `--fr` and `--def`.
+- `--fr`, `--en`: full OH-style entry in that direction (`qamus run --fr`, `qamus courir --en`). `--def`: full monolingual definition entry.
+- Rendering: bold headword, `| BrE … AmE … |`, POS letters A/B/C, numbered senses, dimmed indicators, bold translations with gender, italic `[collocates]`, coloured register/domain labels, `▸` examples with the translation indented under them, and a "More examples (Tatoeba)" block. Styling uses `anstream`, so NO_COLOR and piped output work.
+- Pager: when stdout is a TTY, output goes through `$PAGER`, defaulting to `less -FRX`. `--no-pager` disables it, and there is no pager when piped or with `--json`.
+- `qamus --about`: version, licences, the installed pack's `pack_meta` attribution and the Kaikki citation.
+
+## Licensing
+
+This section is an interpretation, **not legal advice**.
+
+- **Code:** MIT OR Apache-2.0.
+- **The pack is CC BY-SA 4.0** (Wiktionary share-alike; per the CC FAQ the original licence applies to adaptations). It cannot be MIT/Apache. It is therefore shipped as a **separate Release asset with its own LICENSE and NOTICE** (attribution to Wiktionary contributors, a link to the licence, the changes made) and **never embedded in the binary** (no `include_bytes!`). The reading that a separate asset keeps the code MIT/Apache is standard practice, but it is an interpretation. Whether a database counts as an adaptation or a collection varies by jurisdiction.
+- **Tatoeba is CC BY 2.0 FR with per-author credit.** Keep `author` per sentence and the CC BY 2.0 FR notice in `pack_meta`. Do **not** relabel Tatoeba sentences as BY-SA. `--json` and `--about` expose attribution. Whether a generic "Tatoeba contributors" credit would suffice is UNVERIFIED, so per-sentence authors (about 4 MB) are kept. Whether a strict reading of the BY 2.0 FR text requires derivatives to stay under BY is also UNVERIFIED. If that matters, ship the Tatoeba rows as a separate table or asset with their own NOTICE.
+- **Kaikki citation:** Tatu Ylonen, "Wiktextract: Wiktionary as Machine-Readable Structured Data", Proceedings of the 13th Conference on Language Resources and Evaluation (LREC 2022), pp. 1317–1325, with a link to https://kaikki.org. It goes in the README, `--about` and `pack_meta`. Kaikki states no separate licence of its own in the pages read (UNVERIFIED beyond that). The data derives from Wiktionary, so CC BY-SA applies.
+- **Quotations are dropped** (`type: "quotation"`), because they may embed third-party text under other terms.
 
 ## Conventions
 
@@ -90,19 +208,19 @@ Why it looks like this:
 - CI runs `cargo fmt --check`, `cargo clippy --workspace --all-targets -- -D warnings` and `cargo test --workspace`.
 - Errors: `thiserror` in core (`qamus_core::Error`, `SourceError`), `anyhow` only in binaries.
 - Dependencies are lean on purpose. Justify any new crate in the PR or commit message. HTML stripping, XDG paths and migrations are hand-written for that reason.
+- **The pack crate's dependencies (`flate2`, `zstd`, and so on) stay out of the CLI binary.** The CLI only reads packs, using `rusqlite`, `ruzstd` and `sha2`.
+- **Never edit a shipped migration: add a new file and append it to `MIGRATIONS`.** `PRAGMA user_version` records the last migration applied.
 - **Tests never touch the network.**
-  - Parsers are pure functions tested against `crates/core/tests/fixtures/`.
-  - `Dictionary` is tested with an in-memory cache and a mock `Source`.
+  - Parsers and importers are pure functions tested against fixtures. Importer fixtures are trimmed real Kaikki lines under `crates/pack/tests/fixtures/` (planned, step 3): run, courir, maison and course.
+  - Core assembly is tested on a tiny hand-built pack. REST code is tested with an in-memory cache and a mock `Source`, using `crates/core/tests/fixtures/`.
   - The single live test is `#[ignore]`d: `cargo test -p qamus-core --test live -- --ignored`.
-- Commits: small and focused, conventional style (`feat(core): …`, `fix(cli): …`, `docs: …`, `build(aur): …`).
+- Commits: small, focused and conventional (`feat(core): …`, `fix(cli): …`, `docs: …`, `build(aur): …`). Opus plans and reviews; Sonnet workers implement each step in small reviewed commits.
+- Run `cargo fmt --check`, `clippy -D warnings` and `cargo test --workspace` after every step.
 
-### Fixtures
-
-Refresh fixtures from the live API, and re-run the tests to see what changed upstream:
+### Refreshing REST fixtures
 
 ```sh
 UA='qamus-fixtures (https://github.com/korex-f/qamus)'
 cd crates/core/tests/fixtures
 curl -sA "$UA" https://en.wiktionary.org/api/rest_v1/page/definition/maison -o rest_maison.json
-curl -sA "$UA" "https://en.wiktionary.org/w/api.php?action=query&format=json&formatversion=2&prop=revisions&rvprop=content&rvslots=main&redirects=1&titles=run%2Ftranslations" -o wikitext_run_translations.json
 ```
