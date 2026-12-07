@@ -2,11 +2,13 @@
 
 use crate::Error;
 use crate::cache::{Cache, Ttl, now_unix};
+use crate::entry::{BilingualEntry, Card, DefinitionEntry, ENTRY_SCHEMA_VERSION, Overview};
 use crate::model::{
     Entry, JSON_SCHEMA_VERSION, LangCode, LanguageSection, LookupResult, MatchKind, Provenance,
     lang_name,
 };
 use crate::normalize::{clean_query, strip_diacritics};
+use crate::pack::Pack;
 use crate::source::{Source, SourceError, SourceKind};
 
 #[derive(Debug, Clone, Default)]
@@ -20,6 +22,7 @@ pub struct LookupOptions {
 pub struct Dictionary {
     cache: Cache,
     sources: Vec<Box<dyn Source>>,
+    packs: Vec<Pack>,
     ttl: Ttl,
     clock: fn() -> i64,
 }
@@ -54,9 +57,21 @@ impl Dictionary {
         Self {
             cache,
             sources,
+            packs: Vec::new(),
             ttl: Ttl::default(),
             clock: now_unix,
         }
+    }
+
+    /// Attach installed data packs; they serve [`overview`](Self::overview),
+    /// [`bilingual`](Self::bilingual) and [`definition`](Self::definition).
+    pub fn with_packs(mut self, packs: Vec<Pack>) -> Self {
+        self.packs = packs;
+        self
+    }
+
+    pub fn packs(&self) -> &[Pack] {
+        &self.packs
     }
 
     pub fn with_ttl(mut self, ttl: Ttl) -> Self {
@@ -80,6 +95,94 @@ impl Dictionary {
 
     pub fn ttl(&self) -> &Ttl {
         &self.ttl
+    }
+
+    /// Spotlight-like overview of `query` from the packs: cards for every
+    /// language the word exists in. `Ok(None)`: no pack has the word.
+    pub fn overview(&self, query: &str) -> Result<Option<Overview>, Error> {
+        self.require_packs()?;
+        let mut targets: Vec<LangCode> = Vec::new();
+        for pack in &self.packs {
+            for l in pack.languages()? {
+                if !targets.contains(&l.code) {
+                    targets.push(l.code);
+                }
+            }
+        }
+        let mut cards: Vec<Card> = Vec::new();
+        let mut more: Vec<String> = Vec::new();
+        for pack in &self.packs {
+            let hits = pack.find(query, None)?;
+            if hits.is_empty() {
+                continue;
+            }
+            let ov = pack.overview(&hits, query, &targets)?;
+            cards.extend(ov.cards);
+            for m in ov.more {
+                if !more.contains(&m) {
+                    more.push(m);
+                }
+            }
+        }
+        if cards.is_empty() {
+            return Ok(None);
+        }
+        Ok(Some(Overview {
+            schema: ENTRY_SCHEMA_VERSION,
+            query: query.to_owned(),
+            cards,
+            more,
+        }))
+    }
+
+    /// Oxford-Hachette-style entry towards `target`. The source language is
+    /// found by trying every pack; a headword in another language than
+    /// `target` is preferred. `Ok(None)`: nothing translatable.
+    pub fn bilingual(
+        &self,
+        query: &str,
+        target: &LangCode,
+    ) -> Result<Option<BilingualEntry>, Error> {
+        self.require_packs()?;
+        for pack in &self.packs {
+            for hit in pack.find(query, None)? {
+                if hit.lang == *target {
+                    continue;
+                }
+                if let Some(mut entry) = pack.bilingual(&hit, target)? {
+                    entry.query = query.to_owned();
+                    return Ok(Some(entry));
+                }
+            }
+        }
+        Ok(None)
+    }
+
+    /// Monolingual entry from the packs, optionally restricted to `lang`.
+    /// TODO(step 5): fall back to the REST source ([`lookup`](Self::lookup))
+    /// when no pack has the word.
+    pub fn definition(
+        &self,
+        query: &str,
+        lang: Option<LangCode>,
+    ) -> Result<Option<DefinitionEntry>, Error> {
+        self.require_packs()?;
+        for pack in &self.packs {
+            if let Some(hit) = pack.find(query, lang.as_ref())?.into_iter().next() {
+                let mut entry = pack.definition(&hit)?;
+                entry.query = query.to_owned();
+                return Ok(Some(entry));
+            }
+        }
+        Ok(None)
+    }
+
+    fn require_packs(&self) -> Result<(), Error> {
+        if self.packs.is_empty() {
+            Err(Error::NoPack)
+        } else {
+            Ok(())
+        }
     }
 
     /// Look up definitions through the online sources (the REST fallback
@@ -398,5 +501,59 @@ mod tests {
 
         let err = d.lookup("courir", &LookupOptions::default()).unwrap_err();
         assert!(matches!(err, Error::Source(SourceError::Offline { .. })));
+    }
+}
+
+#[cfg(test)]
+mod pack_tests {
+    use super::*;
+    use crate::pack::testpack;
+
+    fn dict(with_pack: bool) -> Dictionary {
+        let d = Dictionary::new(Cache::open_in_memory().unwrap(), Vec::new());
+        if with_pack {
+            d.with_packs(vec![testpack::pack()])
+        } else {
+            d
+        }
+    }
+
+    fn lang(c: &str) -> LangCode {
+        c.parse().unwrap()
+    }
+
+    #[test]
+    fn no_pack_is_an_error() {
+        assert!(matches!(dict(false).overview("run"), Err(Error::NoPack)));
+        assert!(matches!(
+            dict(false).bilingual("run", &lang("fr")),
+            Err(Error::NoPack)
+        ));
+        assert!(matches!(
+            dict(false).definition("run", None),
+            Err(Error::NoPack)
+        ));
+    }
+
+    #[test]
+    fn bilingual_picks_the_other_language() {
+        let d = dict(true);
+        let e = d.bilingual("course", &lang("en")).unwrap().unwrap();
+        assert_eq!(e.source_lang, lang("fr"));
+        assert_eq!(e.query, "course");
+        assert!(d.bilingual("course", &lang("fr")).unwrap().is_none());
+        assert!(d.bilingual("nothing", &lang("fr")).unwrap().is_none());
+    }
+
+    #[test]
+    fn overview_and_definition() {
+        let d = dict(true);
+        let ov = d.overview("RUN").unwrap().unwrap();
+        assert_eq!(ov.query, "RUN");
+        assert!(ov.more.contains(&"--fr".to_owned()));
+        assert!(d.overview("zzz").unwrap().is_none());
+        let def = d.definition("courír", Some(lang("fr"))).unwrap().unwrap();
+        assert_eq!(def.headword, "courir");
+        assert!(d.definition("courir", Some(lang("en"))).unwrap().is_none());
     }
 }

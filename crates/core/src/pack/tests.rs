@@ -1,0 +1,271 @@
+use super::testpack;
+use super::*;
+
+fn lang(c: &str) -> LangCode {
+    c.parse().unwrap()
+}
+
+fn first_hit(p: &Pack, q: &str, l: &str) -> Hit {
+    p.find(q, Some(&lang(l))).unwrap().remove(0)
+}
+
+#[test]
+fn find_tiers() {
+    let p = testpack::pack();
+    let h = p.find("run", None).unwrap();
+    assert_eq!(h.len(), 1);
+    assert_eq!((h[0].headword_id, h[0].match_kind), (1, MatchKind::Exact));
+
+    let h = p.find("RUN", None).unwrap();
+    assert_eq!(
+        (h[0].word.as_str(), h[0].match_kind),
+        ("run", MatchKind::Lowercased)
+    );
+
+    let h = p.find("courír", None).unwrap();
+    assert_eq!(h[0].word, "courir");
+    assert_eq!(h[0].match_kind, MatchKind::DiacriticsStripped);
+
+    let h = p.find("ran", None).unwrap();
+    assert_eq!(
+        (h[0].word.as_str(), h[0].match_kind),
+        ("run", MatchKind::Inflection)
+    );
+
+    assert!(p.find("zzz", None).unwrap().is_empty());
+    assert!(p.find("  ", None).unwrap().is_empty());
+}
+
+#[test]
+fn find_returns_every_language_in_a_tier_and_filters() {
+    let p = testpack::pack();
+    let h = p.find("course", None).unwrap();
+    let langs: Vec<_> = h.iter().map(|h| h.lang.as_str()).collect();
+    assert_eq!(langs, ["en", "fr"]);
+    assert_eq!(p.find("course", Some(&lang("fr"))).unwrap().len(), 1);
+    assert!(p.find("courir", Some(&lang("en"))).unwrap().is_empty());
+}
+
+#[test]
+fn bilingual_en_fr_groups_and_merges() {
+    let p = testpack::pack();
+    let hit = first_hit(&p, "run", "en");
+    let e = p.bilingual(&hit, &lang("fr")).unwrap().unwrap();
+    assert_eq!(e.schema, 2);
+    assert_eq!(e.headword, "run");
+    assert_eq!(e.pack.name, "en-fr");
+    assert_eq!(e.sections.len(), 2);
+
+    let noun = &e.sections[0];
+    assert_eq!(noun.pos_label, "noun");
+    assert_eq!(noun.senses.len(), 2);
+    let g0 = &noun.senses[0];
+    assert_eq!(g0.indicator.as_deref(), Some("act of running"));
+    assert_eq!(g0.origin, Origin::Table);
+    let words: Vec<_> = g0.translations.iter().map(|t| t.word.as_str()).collect();
+    assert_eq!(words, ["foulée", "élan"]);
+    assert_eq!(g0.translations[0].gender.as_deref(), Some("f"));
+    assert_eq!(g0.translations[1].note.as_deref(), Some("in sport"));
+    // Sense-attached example (no translation) shows with sense 1.
+    assert!(g0.examples.is_empty());
+    let g1 = &noun.senses[1];
+    assert_eq!(g1.origin, Origin::ReverseGloss);
+    assert_eq!(g1.translations[0].word, "course");
+    assert_eq!(g1.examples.len(), 1);
+    assert_eq!(g1.examples[0].matched, Matched::Translation);
+
+    let verb = &e.sections[1];
+    assert_eq!(verb.pos, "transitive_verb");
+    assert_eq!(verb.forms.len(), 2);
+    assert_eq!(verb.forms[0].form, "ran");
+    let v0 = &verb.senses[0];
+    // "transitive" comes from the sense and from the translation: deduplicated.
+    assert_eq!(v0.labels, ["transitive"]);
+    assert_eq!(v0.collocates, ["a distance"]);
+    assert_eq!(v0.examples.len(), 2); // tatoeba pair via translation + wiktionary sense example
+    assert_eq!(v0.examples[0].author.as_deref(), Some("alice"));
+    assert_eq!(v0.examples[0].tatoeba_id, Some(123));
+    assert_eq!(v0.examples[0].source, ExampleSource::Tatoeba);
+    let v1 = &verb.senses[1];
+    assert_eq!(v1.labels, ["informal", "figurative"]);
+    assert_eq!(v1.domains, ["business"]);
+    assert_eq!(v1.translations.len(), 2);
+    assert_eq!(v1.translations[0].labels, ["figurative"]);
+
+    // Headword-only examples of sections that appear.
+    let more: Vec<_> = e.more_examples.iter().map(|x| x.text.as_str()).collect();
+    assert_eq!(more, ["It was a long run.", "I run daily."]);
+
+    // Pronunciations: union, deduplicated, accents normalized.
+    assert_eq!(e.pronunciations.len(), 2);
+    assert_eq!(e.pronunciations[0].ipa, "/ɹʌn/");
+    assert_eq!(e.pronunciations[0].accents, ["BrE", "AmE"]);
+    assert_eq!(e.pronunciations[1].accents, ["Australia"]);
+}
+
+#[test]
+fn bilingual_inflection_and_none() {
+    let p = testpack::pack();
+    let hit = first_hit(&p, "ran", "en");
+    let e = p.bilingual(&hit, &lang("fr")).unwrap().unwrap();
+    assert_eq!(e.match_kind, MatchKind::Inflection);
+    // "course" (en) has no translations: omitted entirely.
+    let hit = first_hit(&p, "course", "en");
+    assert!(p.bilingual(&hit, &lang("fr")).unwrap().is_none());
+    // No target rows for 'de'.
+    assert!(
+        p.bilingual(&first_hit(&p, "run", "en"), &lang("de"))
+            .unwrap()
+            .is_none()
+    );
+}
+
+#[test]
+fn bilingual_fr_en_for_courir() {
+    let p = testpack::pack();
+    let e = p
+        .bilingual(&first_hit(&p, "courir", "fr"), &lang("en"))
+        .unwrap()
+        .unwrap();
+    assert_eq!(e.source_lang, lang("fr"));
+    assert_eq!(e.target_lang, lang("en"));
+    let s = &e.sections[0];
+    assert_eq!(s.senses.len(), 2);
+    assert_eq!(s.senses[0].translations[0].word, "run");
+    assert_eq!(s.senses[0].origin, Origin::Gloss);
+    assert_eq!(s.senses[0].labels, ["intransitive"]);
+    assert_eq!(s.senses[0].examples[0].text, "Il court vite.");
+    assert_eq!(
+        s.senses[0].examples[0].translation.as_deref(),
+        Some("He runs fast.")
+    );
+    assert_eq!(s.senses[1].indicator.as_deref(), Some("of liquids"));
+    assert_eq!(e.pronunciations[0].ipa, "/ku.ʁiʁ/");
+    assert!(e.pronunciations[0].accents.is_empty());
+}
+
+#[test]
+fn definition_builds_sense_tree() {
+    let p = testpack::pack();
+    let e = p.definition(&first_hit(&p, "run", "en")).unwrap();
+    assert_eq!(e.sections.len(), 2);
+    let verb = &e.sections[1];
+    assert_eq!(verb.senses.len(), 2);
+    let s0 = &verb.senses[0];
+    assert_eq!(s0.gloss, "To move swiftly on foot.");
+    assert_eq!(s0.labels, ["transitive"]);
+    assert_eq!(s0.examples[0].text, "The kids run.");
+    let subs: Vec<_> = s0.subsenses.iter().map(|s| s.gloss.as_str()).collect();
+    assert_eq!(
+        subs,
+        [
+            "To cover (a distance) by running.",
+            "To compete in (a race)."
+        ]
+    );
+    assert_eq!(s0.subsenses[1].domains, ["sports"]);
+    assert_eq!(verb.senses[1].qualifier.as_deref(), Some("of a business"));
+    assert_eq!(verb.synonyms, ["sprint", "dash", "operate"]);
+    assert!(e.sections[0].synonyms.is_empty());
+}
+
+#[test]
+fn overview_cards_and_order() {
+    let p = testpack::pack();
+    let hits = p.find("run", None).unwrap();
+    let ov = p.overview(&hits, "run", &[lang("en"), lang("fr")]).unwrap();
+    let kinds: Vec<_> = ov
+        .cards
+        .iter()
+        .map(|c| match c {
+            Card::Definition { .. } => "definition",
+            Card::Synonyms { .. } => "synonyms",
+            Card::Translation { .. } => "translation",
+        })
+        .collect();
+    assert_eq!(kinds, ["definition", "synonyms", "translation"]);
+    let Card::Definition { senses, .. } = &ov.cards[0] else {
+        panic!()
+    };
+    assert_eq!(senses.len(), 2);
+    assert_eq!(senses[0].pos_label, "noun");
+    let Card::Synonyms { words, .. } = &ov.cards[1] else {
+        panic!()
+    };
+    assert_eq!(words, &["sprint", "dash", "operate"]);
+    let Card::Translation {
+        target_lang,
+        senses,
+        ..
+    } = &ov.cards[2]
+    else {
+        panic!()
+    };
+    assert_eq!(target_lang, &lang("fr"));
+    assert_eq!(senses.len(), 2);
+    assert_eq!(ov.more, ["--fr", "--def"]);
+}
+
+#[test]
+fn schema_mismatch_is_rejected() {
+    let conn = testpack::connection();
+    conn.execute_batch("PRAGMA user_version = 7").unwrap();
+    assert!(matches!(
+        Pack::from_connection(conn),
+        Err(Error::PackSchema {
+            found: 7,
+            supported: 1
+        })
+    ));
+    let conn = testpack::connection();
+    conn.execute("UPDATE pack_meta SET value = '9' WHERE key = 'schema'", [])
+        .unwrap();
+    assert!(matches!(
+        Pack::from_connection(conn),
+        Err(Error::PackSchema { found: 9, .. })
+    ));
+}
+
+#[test]
+fn open_is_read_only() {
+    let path = std::env::temp_dir().join(format!("qamus-test-pack-{}.sqlite", std::process::id()));
+    let _ = std::fs::remove_file(&path);
+    testpack::connection()
+        .execute("VACUUM INTO ?1", [path.to_str().unwrap()])
+        .unwrap();
+    let p = Pack::open(&path).unwrap();
+    assert_eq!(p.name(), "en-fr");
+    assert_eq!(p.languages().unwrap().len(), 2);
+    assert!(p.conn.execute("DELETE FROM headwords", []).is_err());
+    drop(p);
+    std::fs::remove_file(&path).unwrap();
+}
+
+#[test]
+fn json_shape() {
+    let p = testpack::pack();
+    let e = p
+        .bilingual(&first_hit(&p, "ran", "en"), &lang("fr"))
+        .unwrap()
+        .unwrap();
+    let v = serde_json::to_value(&e).unwrap();
+    assert_eq!(v["match"], "inflection");
+    assert!(v.get("match_kind").is_none());
+    assert_eq!(v["sections"][0]["senses"][1]["origin"], "reverse_gloss");
+    // Empty lists and None are omitted.
+    let s = &v["sections"][0]["senses"][0];
+    assert!(
+        s.get("labels").is_none() && s.get("domains").is_none() && s.get("collocates").is_none()
+    );
+    assert!(v["sections"][0].get("forms").is_none());
+    assert!(s["translations"][0].get("note").is_none());
+    assert_eq!(v["sections"][1]["forms"][1]["tags"][1], "participle");
+
+    let ov = p
+        .overview(&p.find("run", None).unwrap(), "run", &[lang("fr")])
+        .unwrap();
+    let v = serde_json::to_value(&ov).unwrap();
+    assert_eq!(v["cards"][0]["kind"], "definition");
+    assert_eq!(v["cards"][2]["kind"], "translation");
+    assert_eq!(v["cards"][2]["target_lang"], "fr");
+}

@@ -16,22 +16,26 @@
 
 pub mod cache;
 pub mod dictionary;
+pub mod entry;
 pub mod html;
 pub mod model;
 pub mod normalize;
+pub mod pack;
 pub mod paths;
 pub mod source;
 
 pub use cache::{Cache, Stats, Ttl};
 pub use dictionary::{Dictionary, LookupOptions, candidates};
+pub use entry::*;
 pub use model::*;
+pub use pack::{Hit, LanguageInfo, PACK_SCHEMA_SQL, PACK_SCHEMA_VERSION, Pack};
 pub use source::{Source, SourceError, SourceKind, WiktionarySource};
 
 #[derive(Debug, thiserror::Error)]
 pub enum Error {
     #[error(transparent)]
     Source(#[from] SourceError),
-    #[error("cache database error: {0}")]
+    #[error("database error: {0}")]
     Cache(#[from] rusqlite::Error),
     #[error("cache holds malformed data: {0}")]
     CacheData(#[from] serde_json::Error),
@@ -43,4 +47,12 @@ pub enum Error {
     SchemaTooNew { found: u32, supported: u32 },
     #[error("cannot locate a cache directory: neither XDG_CACHE_HOME nor HOME is set")]
     NoCacheDir,
+    #[error(
+        "pack schema version {found} is not supported (this qamus reads version {supported}); install a matching pack or upgrade qamus"
+    )]
+    PackSchema { found: u32, supported: u32 },
+    #[error("pack holds malformed data: {0}")]
+    PackData(String),
+    #[error("no data pack installed; install one (for example en-fr) to use this command")]
+    NoPack,
 }

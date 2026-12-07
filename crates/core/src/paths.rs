@@ -33,3 +33,8 @@ fn xdg_dir(var: &str, home_fallback: &str) -> Option<PathBuf> {
                 .map(|h| h.join(home_fallback))
         })
 }
+
+/// Directory holding installed packs: `<data_dir>/packs`.
+pub fn packs_dir() -> Option<PathBuf> {
+    data_dir().map(|d| d.join("packs"))
+}
