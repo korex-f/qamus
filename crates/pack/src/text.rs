@@ -307,6 +307,25 @@ pub fn clean_forms(forms: &[Form]) -> Vec<(String, Vec<String>, bool)> {
     out
 }
 
+/// One displayed form per spelling: the tags of later rows with the same
+/// form are merged into the first ("ran" past + "ran" past participle).
+pub fn dedupe_display_forms(forms: Vec<(String, Vec<String>)>) -> Vec<(String, Vec<String>)> {
+    let mut out: Vec<(String, Vec<String>)> = Vec::new();
+    for (form, tags) in forms {
+        match out.iter_mut().find(|o| o.0 == form) {
+            Some(o) => {
+                for t in tags {
+                    if !o.1.contains(&t) {
+                        o.1.push(t);
+                    }
+                }
+            }
+            None => out.push((form, tags)),
+        }
+    }
+    out
+}
+
 /// Alternative, dialectal and obsolete forms: indexed, not displayed.
 pub fn is_minor_variant(tags: &[String]) -> bool {
     tags.iter()
@@ -413,37 +432,98 @@ fn is_label_like(inner: &str, first: &str) -> bool {
         || inner.contains("etymology")
 }
 
-/// The first parenthetical of `gloss` that is not a usage label and has at
-/// most [`MAX_COLLOCATE_WORDS`] words: "To cover (a course or a distance) by
-/// running." → ["a course or a distance"]. Experimental heuristic.
+/// Words that are never a whole collocate ("(to)", "(in)", "(something)").
+const COLLOCATE_STOP_WORDS: &[&str] = &[
+    "to",
+    "in",
+    "on",
+    "at",
+    "by",
+    "for",
+    "with",
+    "from",
+    "into",
+    "up",
+    "down",
+    "out",
+    "off",
+    "the",
+    "a",
+    "an",
+    "and",
+    "something",
+    "someone",
+    "somebody",
+    "one",
+    "oneself",
+];
+
+/// First words that mark a usage note, not an object ("more commonly",
+/// "followed by in").
+const COLLOCATE_BAD_STARTS: &[&str] = &[
+    "followed",
+    "more",
+    "usually",
+    "especially",
+    "of",
+    "in",
+    "as",
+];
+
+/// Most words allowed between "To" and the parenthetical.
+const MAX_VERB_PHRASE_WORDS: usize = 6;
+
+/// Whether `inner` (the text inside the parentheses) is plausibly the typical
+/// object of the verb.
+fn is_collocate(inner: &str) -> bool {
+    let Some(first) = inner
+        .split_whitespace()
+        .next()
+        .map(|w| w.trim_matches([',', '.']).to_lowercase())
+    else {
+        return false;
+    };
+    let words = inner.split_whitespace().count();
+    !is_label_like(inner, &first)
+        && words <= MAX_COLLOCATE_WORDS
+        && !inner.contains(|c: char| c.is_ascii_digit() || matches!(c, ':' | ';' | '(' | ')'))
+        && !COLLOCATE_LABEL_WORDS.contains(&first.as_str())
+        && !COLLOCATE_BAD_STARTS.contains(&first.as_str())
+        && !(words == 1 && COLLOCATE_STOP_WORDS.contains(&first.as_str()))
+}
+
+/// The collocate of a verb gloss: the first parenthetical directly after the
+/// verb phrase, only when the gloss starts with "To " ("To bear or give birth
+/// to (a child)" → ["a child"]). Later parentheticals, glosses of other
+/// shapes and usage notes give nothing. Experimental heuristic; the caller
+/// only asks for senses of verb-like sections.
 pub fn collocates(gloss: &str) -> Vec<String> {
+    let gloss = gloss.trim();
+    let starts_with_to = gloss
+        .get(..3)
+        .is_some_and(|p| p.eq_ignore_ascii_case("to "));
+    if !starts_with_to {
+        return Vec::new();
+    }
+    let Some(open) = gloss.find('(') else {
+        return Vec::new();
+    };
+    if gloss[..open].split_whitespace().count() > MAX_VERB_PHRASE_WORDS {
+        return Vec::new();
+    }
     let mut depth = 0usize;
-    let mut start = 0usize;
-    for (i, c) in gloss.char_indices() {
+    for (i, c) in gloss[open..].char_indices() {
         match c {
-            '(' => {
-                if depth == 0 {
-                    start = i + 1;
-                }
-                depth += 1;
-            }
-            ')' if depth > 0 => {
+            '(' => depth += 1,
+            ')' => {
                 depth -= 1;
                 if depth == 0 {
-                    let inner = gloss[start..i].trim();
-                    let first = inner
-                        .split_whitespace()
-                        .next()
-                        .map(|w| w.trim_matches([',', ':', ';']).to_lowercase());
-                    let words = inner.split_whitespace().count();
-                    if let Some(first) = first
-                        && !is_label_like(inner, &first)
-                        && !COLLOCATE_LABEL_WORDS.contains(&first.as_str())
-                        && words <= MAX_COLLOCATE_WORDS
-                        && !inner.contains(['(', ')'])
-                    {
-                        return vec![inner.to_owned()];
-                    }
+                    let inner = gloss[open + 1..open + i].trim();
+                    return if is_collocate(inner) {
+                        vec![inner.to_owned()]
+                    } else {
+                        Vec::new()
+                    };
                 }
             }
             _ => {}
@@ -605,21 +685,43 @@ mod tests {
 
     #[test]
     fn collocate_extraction() {
+        // Real glosses.
+        assert_eq!(
+            collocates("To bear or give birth to (a child)"),
+            ["a child"]
+        );
+        assert_eq!(
+            collocates("To emit (fumes, gases, etc.)"),
+            ["fumes, gases, etc."]
+        );
+        assert_eq!(
+            collocates("to report on (criminals etc)"),
+            ["criminals etc"]
+        );
         assert_eq!(
             collocates("To cover (a course or a distance) by running."),
             ["a course or a distance"]
         );
-        // Label parentheticals and long ones are skipped; the next one wins.
-        assert_eq!(
-            collocates("To go (of a vessel) over (the sea) fast"),
-            ["the sea"]
-        );
-        assert!(collocates("To manage (one two three four five six seven)").is_empty());
+        // Not a "To ..." gloss.
+        assert!(collocates("During (a period of time or event)").is_empty());
         assert!(collocates("(especially in the UK) to run").is_empty());
+        // Rejected contents.
+        assert!(collocates("To set (12 point)").is_empty());
+        assert!(collocates("To be (more commonly)").is_empty());
+        assert!(collocates("To go (to)").is_empty());
+        assert!(collocates("To do (something)").is_empty());
+        assert!(collocates("To do (someone)").is_empty());
+        assert!(collocates("To lead (followed by in)").is_empty());
+        assert!(collocates("To multiply (logic: 1,000 × 1,000²)").is_empty());
+        assert!(collocates("To give (usually a gift)").is_empty());
+        assert!(collocates("To fit (as a glove)").is_empty());
+        assert!(collocates("To act (of a vessel)").is_empty());
+        // Only the first parenthetical counts, and it must follow the verb.
+        assert!(collocates("To go (of a vessel) over (the sea) fast").is_empty());
+        assert!(collocates("To manage (one two three four five six seven)").is_empty());
         assert!(collocates("To run.").is_empty());
-        assert!(collocates("Day (Judaism) of rest").is_empty());
         assert!(collocates("To act (subjectively)").is_empty());
-        assert!(collocates("A thing (etymology 1, noun sense 1)").is_empty());
+        assert!(collocates("To cut a thing in many different ways quickly (a rope)").is_empty());
     }
 
     #[test]
@@ -721,6 +823,13 @@ mod tests {
         ]);
         assert_eq!(out.len(), 2);
         assert!(!out[0].2 && out[1].2);
+        let merged = dedupe_display_forms(vec![
+            ("ran".into(), s(&["past"])),
+            ("run".into(), s(&["participle"])),
+            ("ran".into(), s(&["past", "participle"])),
+        ]);
+        assert_eq!(merged.len(), 2);
+        assert_eq!(merged[0], ("ran".to_owned(), s(&["past", "participle"])));
         assert!(is_wanted_verb_form(&s(&["past"])));
         assert!(is_minor_variant(&s(&["alternative", "dialectal"])));
     }

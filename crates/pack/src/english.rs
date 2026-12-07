@@ -213,7 +213,7 @@ fn table_translations<'a>(
             }
             None => (None, None),
         };
-        let colloc: Option<Vec<String>> = (ctx.collocates)
+        let colloc: Option<Vec<String>> = (ctx.collocates && is_verb_like(&sec.pos))
             .then(|| sense.map(|s| collocates(&s.gloss)))
             .flatten();
         let group_ord = sec.next_group;

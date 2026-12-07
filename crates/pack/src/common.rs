@@ -8,7 +8,7 @@ use qamus_core::normalize::search_key;
 
 use crate::db::Db;
 use crate::kaikki::Entry;
-use crate::text::{clean_forms, is_minor_variant, is_wanted_verb_form};
+use crate::text::{clean_forms, dedupe_display_forms, is_minor_variant, is_wanted_verb_form};
 
 /// Counters of one input file.
 #[derive(Debug, Default, Clone)]
@@ -97,11 +97,15 @@ pub fn index_and_display_forms(db: &Db, headword_id: i64, e: &Entry) -> Result<V
         seen.push(norm);
     }
     let verb = e.pos == "verb";
-    Ok(cleaned
+    let shown = cleaned
         .into_iter()
         .filter(|(_, tags, from_table)| {
             !from_table && !is_minor_variant(tags) && (!verb || is_wanted_verb_form(tags))
         })
-        .map(|(form, tags, _)| FormOut { form, tags })
+        .map(|(form, tags, _)| (form, tags))
+        .collect();
+    Ok(dedupe_display_forms(shown)
+        .into_iter()
+        .map(|(form, tags)| FormOut { form, tags })
         .collect())
 }

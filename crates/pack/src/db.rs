@@ -119,8 +119,8 @@ impl Db {
                 pos_label,
                 etym_no,
                 head,
-                ipa,
-                forms
+                Some(ipa).filter(|s| *s != "[]"),
+                Some(forms).filter(|s| *s != "[]")
             ])?;
         Ok(self.conn.last_insert_rowid())
     }
@@ -173,8 +173,7 @@ impl Db {
                 t.gender,
                 json_or_null(t.labels),
                 t.note,
-                t.collocates
-                    .map(|c| serde_json::to_string(c).unwrap_or_default()),
+                t.collocates.and_then(json_or_null),
                 t.origin,
                 t.origin_sense_id
             ])?;
