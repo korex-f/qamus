@@ -1,0 +1,29 @@
+//! XDG Base Directory paths (Linux-only app; no `dirs` dependency needed).
+
+use std::env;
+use std::path::PathBuf;
+
+const APP: &str = "qamus";
+
+/// `$XDG_CACHE_HOME/qamus`, falling back to `~/.cache/qamus`.
+/// Per the spec, a relative `XDG_CACHE_HOME` is ignored.
+pub fn cache_dir() -> Option<PathBuf> {
+    xdg_dir("XDG_CACHE_HOME", ".cache").map(|d| d.join(APP))
+}
+
+/// Default cache database location.
+pub fn cache_db() -> Option<PathBuf> {
+    cache_dir().map(|d| d.join("qamus.sqlite3"))
+}
+
+fn xdg_dir(var: &str, home_fallback: &str) -> Option<PathBuf> {
+    env::var_os(var)
+        .map(PathBuf::from)
+        .filter(|p| p.is_absolute())
+        .or_else(|| {
+            env::var_os("HOME")
+                .map(PathBuf::from)
+                .filter(|p| p.is_absolute())
+                .map(|h| h.join(home_fallback))
+        })
+}
