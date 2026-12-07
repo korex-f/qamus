@@ -8,8 +8,11 @@ use std::str::FromStr;
 
 use serde::{Deserialize, Serialize};
 
-/// Version of the JSON output contract. Bump on any breaking change.
-pub const JSON_SCHEMA_VERSION: u32 = 1;
+/// Version of the JSON output contract (the `schema` field of every result).
+/// Bump on any breaking change. Schema 2 is the pack-derived structures in
+/// [`crate::entry`]; the REST [`LookupResult`] is internal (it feeds the
+/// definition fallback) and is no longer printed by the CLI.
+pub const JSON_SCHEMA_VERSION: u32 = 2;
 
 /// Languages looked up when the caller does not choose: English and French.
 /// A named default, not a limit: any valid [`LangCode`] is accepted.
@@ -179,7 +182,8 @@ pub struct LanguageSection {
     pub entries: Vec<Entry>,
 }
 
-/// Result of `qamus lookup`. This is the JSON contract.
+/// Result of a REST lookup ([`crate::Dictionary::lookup`]). Internal: the CLI
+/// prints [`crate::DefinitionEntry`] / [`crate::Overview`] instead.
 #[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct LookupResult {
     pub schema: u32,

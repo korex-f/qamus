@@ -5,16 +5,13 @@
 //! serializing. `origin` and `matched` are always present so consumers can
 //! mark heuristic data.
 //!
-//! The REST lookup result ([`crate::LookupResult`]) is still the v1 shape and
-//! keeps [`crate::JSON_SCHEMA_VERSION`] until the CLI switches over (step 5);
-//! the types here carry their own version in [`ENTRY_SCHEMA_VERSION`].
+//! Every result carries `schema` = [`crate::JSON_SCHEMA_VERSION`] (2). The REST
+//! [`crate::LookupResult`] is internal; REST data reaches front-ends as a
+//! [`DefinitionEntry`] / [`Overview`] built by [`crate::Dictionary`].
 
 use serde::{Deserialize, Serialize};
 
-use crate::model::{LangCode, MatchKind};
-
-/// Value of the `schema` field of pack-derived results (JSON contract v2).
-pub const ENTRY_SCHEMA_VERSION: u32 = 2;
+use crate::model::{LangCode, MatchKind, Provenance};
 
 fn is_empty_vec<T>(v: &[T]) -> bool {
     v.is_empty()
@@ -177,8 +174,8 @@ pub struct DefinitionSection {
     pub synonyms: Vec<String>,
 }
 
-/// Monolingual entry for `--def`.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+/// Monolingual entry for `--def`, from a pack or the REST fallback.
+#[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct DefinitionEntry {
     pub schema: u32,
     pub query: String,
@@ -189,7 +186,14 @@ pub struct DefinitionEntry {
     #[serde(skip_serializing_if = "is_empty_vec")]
     pub pronunciations: Vec<Pronunciation>,
     pub sections: Vec<DefinitionSection>,
-    pub pack: PackInfo,
+    /// `pack` or `wiktionary` (the REST fallback).
+    pub source: String,
+    /// Present for packs only.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub pack: Option<PackInfo>,
+    /// Present for the REST fallback only (cached / stale / fetched_at).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub provenance: Option<Provenance>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -238,4 +242,7 @@ pub struct Overview {
     /// Hints for fuller views, e.g. `--fr`, `--def`.
     #[serde(skip_serializing_if = "is_empty_vec")]
     pub more: Vec<String>,
+    /// A message for the user, e.g. that no offline data is installed.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub notice: Option<String>,
 }

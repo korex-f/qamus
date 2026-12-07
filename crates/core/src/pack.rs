@@ -13,7 +13,7 @@ use rusqlite::{Connection, OpenFlags, OptionalExtension, params};
 
 use crate::Error;
 use crate::entry::*;
-use crate::model::{LangCode, MatchKind};
+use crate::model::{JSON_SCHEMA_VERSION, LangCode, MatchKind};
 use crate::normalize::{clean_query, search_key};
 use crate::paths;
 
@@ -266,7 +266,7 @@ impl Pack {
             return Ok(None);
         }
         Ok(Some(BilingualEntry {
-            schema: ENTRY_SCHEMA_VERSION,
+            schema: JSON_SCHEMA_VERSION,
             query: query.to_owned(),
             headword: hit.word.clone(),
             source_lang: hit.lang.clone(),
@@ -414,14 +414,16 @@ impl Pack {
             });
         }
         Ok(DefinitionEntry {
-            schema: ENTRY_SCHEMA_VERSION,
+            schema: JSON_SCHEMA_VERSION,
             query: query.to_owned(),
             headword: hit.word.clone(),
             lang: hit.lang.clone(),
             match_kind: hit.match_kind,
             pronunciations: pronunciations(&sections)?,
             sections: out,
-            pack: self.info(),
+            source: "pack".to_owned(),
+            pack: Some(self.info()),
+            provenance: None,
         })
     }
 
@@ -500,10 +502,11 @@ impl Pack {
             more.push("--def".to_owned());
         }
         Ok(Overview {
-            schema: ENTRY_SCHEMA_VERSION,
+            schema: JSON_SCHEMA_VERSION,
             query: query.to_owned(),
             cards,
             more,
+            notice: None,
         })
     }
 

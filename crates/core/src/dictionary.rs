@@ -2,10 +2,13 @@
 
 use crate::Error;
 use crate::cache::{Cache, Ttl, now_unix};
-use crate::entry::{BilingualEntry, Card, DefinitionEntry, ENTRY_SCHEMA_VERSION, Overview};
+use crate::entry::{
+    BilingualEntry, Card, CardSense, DefinitionEntry, DefinitionSection, DefinitionSense,
+    ExamplePair, ExampleSource, Matched, Overview,
+};
 use crate::model::{
     Entry, JSON_SCHEMA_VERSION, LangCode, LanguageSection, LookupResult, MatchKind, Provenance,
-    lang_name,
+    Sense, lang_name,
 };
 use crate::normalize::{clean_query, strip_diacritics};
 use crate::pack::Pack;
@@ -25,7 +28,16 @@ pub struct Dictionary {
     packs: Vec<Pack>,
     ttl: Ttl,
     clock: fn() -> i64,
+    refresh: bool,
 }
+
+/// Shown by [`Dictionary::overview`] when it falls back to REST because no
+/// pack is installed.
+pub const NO_PACK_NOTICE: &str =
+    "No offline data installed: run `qamus data install en-fr` for translations";
+
+/// Cards: first N senses in the REST fallback overview.
+const REST_CARD_SENSES: usize = 2;
 
 /// Title variants to try, most specific first, without duplicates:
 /// exact, lowercased, then lowercased with diacritics stripped.
@@ -60,7 +72,14 @@ impl Dictionary {
             packs: Vec::new(),
             ttl: Ttl::default(),
             clock: now_unix,
+            refresh: false,
         }
+    }
+
+    /// Bypass fresh REST cache entries (packs are unaffected).
+    pub fn with_refresh(mut self, refresh: bool) -> Self {
+        self.refresh = refresh;
+        self
     }
 
     /// Attach installed data packs; they serve [`overview`](Self::overview),
@@ -97,10 +116,16 @@ impl Dictionary {
         &self.ttl
     }
 
-    /// Spotlight-like overview of `query` from the packs: cards for every
-    /// language the word exists in. `Ok(None)`: no pack has the word.
-    pub fn overview(&self, query: &str) -> Result<Option<Overview>, Error> {
-        self.require_packs()?;
+    /// Spotlight-like overview of `query`: cards for every language the word
+    /// exists in (`lang` restricts the source language). With no pack, or no
+    /// pack hit, a single Definition card from the REST source is returned
+    /// (with a [`NO_PACK_NOTICE`] when no pack is installed at all).
+    /// `Ok(None)`: nothing found anywhere.
+    pub fn overview(
+        &mut self,
+        query: &str,
+        lang: Option<&LangCode>,
+    ) -> Result<Option<Overview>, Error> {
         let mut targets: Vec<LangCode> = Vec::new();
         for pack in &self.packs {
             for l in pack.languages()? {
@@ -112,7 +137,7 @@ impl Dictionary {
         let mut cards: Vec<Card> = Vec::new();
         let mut more: Vec<String> = Vec::new();
         for pack in &self.packs {
-            let hits = pack.find(query, None)?;
+            let hits = pack.find(query, lang)?;
             if hits.is_empty() {
                 continue;
             }
@@ -124,28 +149,57 @@ impl Dictionary {
                 }
             }
         }
-        if cards.is_empty() {
-            return Ok(None);
+        if !cards.is_empty() {
+            return Ok(Some(Overview {
+                schema: JSON_SCHEMA_VERSION,
+                query: query.to_owned(),
+                cards,
+                more,
+                notice: None,
+            }));
         }
+        let Some(def) = self.rest_definition(query, lang)? else {
+            return Ok(None);
+        };
+        let senses: Vec<CardSense> = def
+            .sections
+            .iter()
+            .flat_map(|s| {
+                s.senses.iter().map(|x| CardSense {
+                    pos_label: s.pos_label.clone(),
+                    gloss: x.gloss.clone(),
+                    labels: x.labels.clone(),
+                })
+            })
+            .take(REST_CARD_SENSES)
+            .collect();
         Ok(Some(Overview {
-            schema: ENTRY_SCHEMA_VERSION,
+            schema: JSON_SCHEMA_VERSION,
             query: query.to_owned(),
-            cards,
-            more,
+            cards: vec![Card::Definition {
+                lang: def.lang,
+                headword: def.headword,
+                pronunciations: Vec::new(),
+                senses,
+            }],
+            more: vec!["--def".to_owned()],
+            notice: self.packs.is_empty().then(|| NO_PACK_NOTICE.to_owned()),
         }))
     }
 
     /// Oxford-Hachette-style entry towards `target`. The source language is
-    /// found by trying every pack; a headword in another language than
-    /// `target` is preferred. `Ok(None)`: nothing translatable.
+    /// found by trying every pack (or fixed with `lang`); a headword in
+    /// another language than `target` is preferred. `Ok(None)`: nothing
+    /// translatable. [`Error::NoPack`] when no pack is installed.
     pub fn bilingual(
         &self,
         query: &str,
         target: &LangCode,
+        lang: Option<&LangCode>,
     ) -> Result<Option<BilingualEntry>, Error> {
         self.require_packs()?;
         for pack in &self.packs {
-            for hit in pack.find(query, None)? {
+            for hit in pack.find(query, lang)? {
                 if hit.lang == *target {
                     continue;
                 }
@@ -158,15 +212,13 @@ impl Dictionary {
         Ok(None)
     }
 
-    /// Monolingual entry from the packs, optionally restricted to `lang`.
-    /// TODO(step 5): fall back to the REST source ([`lookup`](Self::lookup))
-    /// when no pack has the word.
+    /// Monolingual entry: the packs first, optionally restricted to `lang`,
+    /// then the REST source when no pack has the word (or none is installed).
     pub fn definition(
-        &self,
+        &mut self,
         query: &str,
         lang: Option<LangCode>,
     ) -> Result<Option<DefinitionEntry>, Error> {
-        self.require_packs()?;
         for pack in &self.packs {
             if let Some(hit) = pack.find(query, lang.as_ref())?.into_iter().next() {
                 let mut entry = pack.definition(&hit)?;
@@ -174,7 +226,23 @@ impl Dictionary {
                 return Ok(Some(entry));
             }
         }
-        Ok(None)
+        self.rest_definition(query, lang.as_ref())
+    }
+
+    /// REST lookup converted to a [`DefinitionEntry`] (first language found,
+    /// or `lang`).
+    fn rest_definition(
+        &mut self,
+        query: &str,
+        lang: Option<&LangCode>,
+    ) -> Result<Option<DefinitionEntry>, Error> {
+        let opts = LookupOptions {
+            langs: lang.cloned().into_iter().collect(),
+            refresh: self.refresh,
+        };
+        Ok(self
+            .lookup(query, &opts)?
+            .and_then(|res| definition_from_rest(res, lang)))
     }
 
     fn require_packs(&self) -> Result<(), Error> {
@@ -238,6 +306,61 @@ impl Dictionary {
             Some(e) => Err(e.into()),
             None => Ok(None),
         }
+    }
+}
+
+/// Convert a REST result to a [`DefinitionEntry`] for one language section.
+fn definition_from_rest(res: LookupResult, lang: Option<&LangCode>) -> Option<DefinitionEntry> {
+    let section = res
+        .languages
+        .into_iter()
+        .find(|l| lang.is_none_or(|c| *c == l.code))?;
+    let sections = section
+        .entries
+        .into_iter()
+        .map(|e| DefinitionSection {
+            pos: e.pos,
+            pos_label: e.pos_label.to_lowercase(),
+            forms: Vec::new(),
+            senses: e.senses.into_iter().map(rest_sense).collect(),
+            synonyms: Vec::new(),
+        })
+        .collect();
+    Some(DefinitionEntry {
+        schema: JSON_SCHEMA_VERSION,
+        query: res.query,
+        headword: res.resolved,
+        lang: section.code,
+        match_kind: res.match_kind,
+        pronunciations: Vec::new(),
+        sections,
+        source: "wiktionary".to_owned(),
+        pack: None,
+        provenance: Some(res.provenance),
+    })
+}
+
+fn rest_sense(s: Sense) -> DefinitionSense {
+    DefinitionSense {
+        gloss: s.gloss,
+        labels: s.tags,
+        domains: Vec::new(),
+        qualifier: None,
+        examples: s
+            .examples
+            .into_iter()
+            .map(|e| ExamplePair {
+                text: e.text,
+                translation: e.translation,
+                source: ExampleSource::Wiktionary,
+                matched: Matched::Sense,
+                author: None,
+                tatoeba_id: None,
+                translation_author: None,
+                tatoeba_translation_id: None,
+            })
+            .collect(),
+        subsenses: s.subsenses.into_iter().map(rest_sense).collect(),
     }
 }
 
@@ -502,58 +625,85 @@ mod tests {
         let err = d.lookup("courir", &LookupOptions::default()).unwrap_err();
         assert!(matches!(err, Error::Source(SourceError::Offline { .. })));
     }
-}
 
-#[cfg(test)]
-mod pack_tests {
-    use super::*;
-    use crate::pack::testpack;
-
-    fn dict(with_pack: bool) -> Dictionary {
-        let d = Dictionary::new(Cache::open_in_memory().unwrap(), Vec::new());
-        if with_pack {
-            d.with_packs(vec![testpack::pack()])
-        } else {
-            d
-        }
-    }
-
-    fn lang(c: &str) -> LangCode {
-        c.parse().unwrap()
+    fn pack_dict() -> Dictionary {
+        Dictionary::new(Cache::open_in_memory().unwrap(), Vec::new())
+            .with_packs(vec![crate::pack::testpack::pack()])
     }
 
     #[test]
-    fn no_pack_is_an_error() {
-        assert!(matches!(dict(false).overview("run"), Err(Error::NoPack)));
+    fn bilingual_needs_a_pack_and_picks_the_other_language() {
+        let d = dict(Mock::default());
         assert!(matches!(
-            dict(false).bilingual("run", &lang("fr")),
+            d.bilingual("run", &code("fr"), None),
             Err(Error::NoPack)
         ));
-        assert!(matches!(
-            dict(false).definition("run", None),
-            Err(Error::NoPack)
-        ));
-    }
-
-    #[test]
-    fn bilingual_picks_the_other_language() {
-        let d = dict(true);
-        let e = d.bilingual("course", &lang("en")).unwrap().unwrap();
-        assert_eq!(e.source_lang, lang("fr"));
+        let d = pack_dict();
+        let e = d.bilingual("course", &code("en"), None).unwrap().unwrap();
+        assert_eq!(e.source_lang, code("fr"));
         assert_eq!(e.query, "course");
-        assert!(d.bilingual("course", &lang("fr")).unwrap().is_none());
-        assert!(d.bilingual("nothing", &lang("fr")).unwrap().is_none());
+        assert!(d.bilingual("course", &code("fr"), None).unwrap().is_none());
+        assert!(d.bilingual("nothing", &code("fr"), None).unwrap().is_none());
+        // Source language restriction.
+        assert!(
+            d.bilingual("course", &code("en"), Some(&code("en")))
+                .unwrap()
+                .is_none()
+        );
     }
 
     #[test]
-    fn overview_and_definition() {
-        let d = dict(true);
-        let ov = d.overview("RUN").unwrap().unwrap();
+    fn pack_overview_and_definition() {
+        let mut d = pack_dict();
+        let ov = d.overview("RUN", None).unwrap().unwrap();
         assert_eq!(ov.query, "RUN");
+        assert_eq!(ov.schema, 2);
+        assert!(ov.notice.is_none());
         assert!(ov.more.contains(&"--fr".to_owned()));
-        assert!(d.overview("zzz").unwrap().is_none());
-        let def = d.definition("courír", Some(lang("fr"))).unwrap().unwrap();
+        let def = d.definition("courír", Some(code("fr"))).unwrap().unwrap();
         assert_eq!(def.headword, "courir");
-        assert!(d.definition("courir", Some(lang("en"))).unwrap().is_none());
+        assert_eq!(def.source, "pack");
+        assert!(def.pack.is_some() && def.provenance.is_none());
+        // "nothing" is in no pack and there are no REST sources: not found.
+        assert!(d.overview("zzz", None).unwrap().is_none());
+        assert!(d.definition("courir", Some(code("en"))).unwrap().is_none());
+    }
+
+    #[test]
+    fn definition_falls_back_to_rest() {
+        let mut m = Mock::default();
+        m.pages
+            .insert("maison".into(), vec![entry("maison", "fr", "house")]);
+        let mut d = dict(m);
+        let def = d.definition("maison", None).unwrap().unwrap();
+        assert_eq!(def.source, "wiktionary");
+        assert!(def.pack.is_none());
+        let p = def.provenance.as_ref().unwrap();
+        assert!(!p.cached && !p.stale);
+        assert_eq!(def.lang, code("fr"));
+        assert_eq!(def.sections[0].pos_label, "noun");
+        assert_eq!(def.sections[0].senses[0].gloss, "house");
+        assert!(d.definition("maison", Some(code("en"))).unwrap().is_none());
+        assert!(d.definition("zzqqxx", None).unwrap().is_none());
+    }
+
+    #[test]
+    fn overview_without_pack_is_a_rest_definition_card_with_notice() {
+        let mut m = Mock::default();
+        m.pages
+            .insert("maison".into(), vec![entry("maison", "fr", "house")]);
+        let mut d = dict(m);
+        let ov = d.overview("maison", None).unwrap().unwrap();
+        assert_eq!(ov.notice.as_deref(), Some(NO_PACK_NOTICE));
+        assert_eq!(ov.cards.len(), 1);
+        let Card::Definition {
+            headword, senses, ..
+        } = &ov.cards[0]
+        else {
+            panic!("definition card expected");
+        };
+        assert_eq!(headword, "maison");
+        assert_eq!(senses[0].gloss, "house");
+        assert!(d.overview("zzqqxx", None).unwrap().is_none());
     }
 }
