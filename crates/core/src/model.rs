@@ -96,6 +96,14 @@ fn builtin(code: &LangCode) -> Option<&'static (&'static str, &'static str, &'st
     BUILTIN_LANGS.iter().find(|(c, _, _)| *c == code.as_str())
 }
 
+/// Codes of the built-in language table (used before any pack is installed).
+pub fn builtin_langs() -> Vec<LangCode> {
+    BUILTIN_LANGS
+        .iter()
+        .map(|(c, _, _)| c.parse().expect("built-in codes are valid"))
+        .collect()
+}
+
 /// English name of a language, if the built-in table knows it.
 pub fn lang_name(code: &LangCode) -> Option<&'static str> {
     builtin(code).map(|(_, name, _)| *name)

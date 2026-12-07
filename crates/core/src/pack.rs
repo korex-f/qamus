@@ -68,6 +68,28 @@ pub fn installed() -> Vec<PathBuf> {
     out
 }
 
+/// Languages offered by the installed packs; the built-in table
+/// ([`crate::builtin_langs`]) when no pack is installed or readable.
+pub fn known_langs() -> Vec<LangCode> {
+    let mut out: Vec<LangCode> = Vec::new();
+    for path in installed() {
+        if let Ok(pack) = Pack::open(&path)
+            && let Ok(langs) = pack.languages()
+        {
+            for l in langs {
+                if !out.contains(&l.code) {
+                    out.push(l.code);
+                }
+            }
+        }
+    }
+    if out.is_empty() {
+        crate::model::builtin_langs()
+    } else {
+        out
+    }
+}
+
 pub struct Pack {
     conn: Connection,
     meta: BTreeMap<String, String>,

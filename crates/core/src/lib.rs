@@ -32,7 +32,7 @@ pub use install::{
     InstallSource, InstalledPack, MANIFEST_URL, Phase, Progress, install, list, remove,
 };
 pub use model::*;
-pub use pack::{Hit, LanguageInfo, PACK_SCHEMA_SQL, PACK_SCHEMA_VERSION, Pack};
+pub use pack::{Hit, LanguageInfo, PACK_SCHEMA_SQL, PACK_SCHEMA_VERSION, Pack, known_langs};
 pub use source::{Source, SourceError, SourceKind, WiktionarySource};
 
 #[derive(Debug, thiserror::Error)]
@@ -61,6 +61,6 @@ pub enum Error {
     Install(String),
     #[error("checksum mismatch: expected sha256 {expected}, got {actual}")]
     Checksum { expected: String, actual: String },
-    #[error("no data pack installed; install one (for example en-fr) to use this command")]
+    #[error("no offline data installed: run `qamus data install en-fr`")]
     NoPack,
 }
