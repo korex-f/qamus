@@ -1,0 +1,41 @@
+# Maintainer: korex-f <REPLACE-WITH-CONTACT>
+# DRAFT: builds from a GitHub release tag. See NOTES.md before publishing.
+
+pkgname=qamus
+pkgver=0.1.0
+pkgrel=1
+pkgdesc='English, French and Arabic dictionary for the terminal (Wiktionary-backed)'
+arch=('x86_64' 'aarch64')
+url='https://github.com/korex-f/qamus'
+license=('MIT OR Apache-2.0')
+depends=('gcc-libs' 'glibc')
+makedepends=('cargo')
+source=("$pkgname-$pkgver.tar.gz::$url/archive/refs/tags/v$pkgver.tar.gz")
+sha256sums=('SKIP') # TODO: real checksum once v$pkgver is tagged (updpkgsums)
+
+prepare() {
+  cd "$pkgname-$pkgver"
+  export RUSTUP_TOOLCHAIN=stable
+  cargo fetch --locked --target "$(rustc --print host-tuple)"
+}
+
+build() {
+  cd "$pkgname-$pkgver"
+  export RUSTUP_TOOLCHAIN=stable
+  export CARGO_TARGET_DIR=target
+  cargo build --frozen --release -p qamus
+}
+
+check() {
+  cd "$pkgname-$pkgver"
+  export RUSTUP_TOOLCHAIN=stable
+  # Network tests are #[ignore]d; this runs offline.
+  cargo test --frozen --workspace
+}
+
+package() {
+  cd "$pkgname-$pkgver"
+  install -Dm755 target/release/qamus -t "$pkgdir/usr/bin/"
+  install -Dm644 README.md -t "$pkgdir/usr/share/doc/$pkgname/"
+  install -Dm644 LICENSE-MIT LICENSE-APACHE -t "$pkgdir/usr/share/licenses/$pkgname/"
+}
