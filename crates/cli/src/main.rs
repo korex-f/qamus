@@ -1,27 +1,33 @@
 //! `qamus`: command-line front-end. Parses arguments, calls qamus-core,
 //! renders. No lookup logic lives here.
 
+mod out;
 mod render;
 
 use std::ffi::OsString;
-use std::io::Write;
+use std::io::{IsTerminal, Write};
 use std::process::ExitCode;
 
 use anyhow::Context;
 use clap::{Args, CommandFactory, Parser, Subcommand, ValueEnum};
+use out::ColorWhen;
 use qamus_core::{
-    Cache, Dictionary, Error, JSON_SCHEMA_VERSION, LangCode, LookupOptions, SourceError,
-    WiktionarySource, default_langs,
+    Cache, Dictionary, Error, InstallSource, JSON_SCHEMA_VERSION, LangCode, Pack, Phase, Progress,
+    SourceError, WiktionarySource, default_langs, known_langs, paths,
 };
-
 use render::Renderer;
+use serde::Serialize;
 
 const EXAMPLES: &str = "\
 Examples:
-  qamus maison                  look up a word
-  qamus élève                   accents are optional: 'eleve' also works
-  qamus lookup run -l en        English entries only
-  qamus lookup maison --json    stable JSON for scripts (schema 1)
+  qamus run                     overview: definition, synonyms, translation
+  qamus run --fr                full English → French entry (--en, --<code>)
+  qamus courir --en             French → English
+  qamus run --def               full monolingual definition
+  qamus course -l fr            only the French headword
+  qamus run --json              stable JSON for scripts (schema 2)
+  qamus data install en-fr      download the offline data pack
+  qamus --about                 licences, data credits, paths
 
 Exit status: 0 found, 1 not found, 2 error.";
 
@@ -29,12 +35,16 @@ Exit status: 0 found, 1 not found, 2 error.";
 #[command(
     name = "qamus",
     version,
-    about = "English–French dictionary for the terminal (data: Wiktionary)",
+    about = "English–French dictionary for the terminal",
     after_help = EXAMPLES
 )]
 struct Cli {
     #[command(subcommand)]
     command: Option<Command>,
+
+    /// Show version, licences, installed data and credits.
+    #[arg(long)]
+    about: bool,
 
     #[command(flatten)]
     global: GlobalArgs,
@@ -42,23 +52,43 @@ struct Cli {
 
 #[derive(Args)]
 struct GlobalArgs {
-    /// When to use colors.
-    #[arg(long, value_enum, default_value_t = ColorWhen::Auto, global = true)]
-    color: ColorWhen,
+    /// When to use colors (NO_COLOR is respected with `auto`).
+    #[arg(long, value_enum, default_value_t = ColorArg::Auto, global = true)]
+    color: ColorArg,
+
+    /// Never pipe the output through a pager.
+    #[arg(long, global = true)]
+    no_pager: bool,
 }
 
 #[derive(Clone, Copy, ValueEnum)]
-enum ColorWhen {
+enum ColorArg {
     Auto,
     Always,
     Never,
 }
 
+impl From<ColorArg> for ColorWhen {
+    fn from(c: ColorArg) -> Self {
+        match c {
+            ColorArg::Auto => ColorWhen::Auto,
+            ColorArg::Always => ColorWhen::Always,
+            ColorArg::Never => ColorWhen::Never,
+        }
+    }
+}
+
 #[derive(Subcommand)]
 enum Command {
-    /// Look up definitions of a word.
+    /// Look up a word (the default: `qamus <word>`).
+    #[command(hide = true)]
     Lookup(LookupArgs),
-    /// Inspect or clear the local cache.
+    /// Install, list or remove offline data packs.
+    Data {
+        #[command(subcommand)]
+        action: DataAction,
+    },
+    /// Inspect or clear the local online cache.
     Cache {
         #[command(subcommand)]
         action: CacheAction,
@@ -68,36 +98,48 @@ enum Command {
 #[derive(Args, Default)]
 struct LookupArgs {
     /// Word or phrase to look up.
-    #[arg(value_name = "WORD")]
+    #[arg(value_name = "WORD", required = true)]
     words: Vec<String>,
 
-    /// Languages to show, comma-separated language codes.
-    #[arg(
-        short,
-        long = "lang",
-        value_name = "LANGS",
-        value_delimiter = ',',
-        default_values_t = default_langs()
-    )]
-    langs: Vec<LangCode>,
+    /// Full bilingual entry into this language (`--fr`, `--en`, `--<code>`
+    /// are shorthands).
+    #[arg(long, value_name = "CODE", conflicts_with = "def")]
+    to: Option<LangCode>,
 
-    /// Examples per sense in pretty output (JSON always has all).
-    #[arg(short, long, value_name = "N", default_value_t = 2)]
-    examples: usize,
+    /// Full monolingual definition (offline pack, else Wiktionary online).
+    #[arg(long)]
+    def: bool,
 
-    #[command(flatten)]
-    common: CommonArgs,
-}
+    /// Restrict the source language of the headword.
+    #[arg(short, long = "lang", value_name = "CODE")]
+    lang: Option<LangCode>,
 
-#[derive(Args, Default)]
-struct CommonArgs {
-    /// Print the stable JSON contract instead of formatted text.
+    /// Print the stable JSON contract (schema 2) instead of formatted text.
     #[arg(long)]
     json: bool,
 
-    /// Ignore the cache and refetch.
+    /// Ignore the online cache and refetch (online definitions only).
     #[arg(long)]
     refresh: bool,
+}
+
+#[derive(Subcommand)]
+enum DataAction {
+    /// Download and install a data pack.
+    Install {
+        /// Pack name, e.g. `en-fr`.
+        name: String,
+        /// A local path or URL of a `.sqlite.zst` instead of the release manifest.
+        #[arg(long, value_name = "PATH|URL")]
+        from: Option<String>,
+    },
+    /// List installed packs.
+    List {
+        #[arg(long)]
+        json: bool,
+    },
+    /// Delete an installed pack.
+    Remove { name: String },
 }
 
 #[derive(Subcommand)]
@@ -121,27 +163,65 @@ fn subcommand_names() -> Vec<String> {
     names
 }
 
+/// `--xx` that could be a language flag (a valid code that is no real flag).
+fn language_flag(arg: &str) -> Option<&str> {
+    const RESERVED: [&str; 2] = ["def", "to"];
+    let code = arg.strip_prefix("--")?;
+    (!RESERVED.contains(&code) && code.parse::<LangCode>().is_ok()).then_some(code)
+}
+
 fn normalized_env_args() -> Vec<OsString> {
     let mut args = std::env::args_os();
     let mut out: Vec<OsString> = args.next().into_iter().collect();
-    out.extend(normalize_args(args.collect(), &subcommand_names()));
+    let rest: Vec<OsString> = args.collect();
+    // Only touch the packs when something looks like a language flag.
+    let langs: Vec<String> = if rest
+        .iter()
+        .any(|a| a.to_str().and_then(language_flag).is_some())
+    {
+        known_langs().iter().map(|l| l.to_string()).collect()
+    } else {
+        Vec::new()
+    };
+    out.extend(normalize_args(rest, &subcommand_names(), &langs));
     out
 }
 
-/// Makes `qamus <word>` shorthand for `qamus lookup <word>` regardless of
-/// where global flags sit. `args` excludes the program name. The first
-/// argument that is not a global flag (or its value) decides: if it is not a
-/// subcommand, help or version flag, `lookup` is inserted before it.
-fn normalize_args(mut args: Vec<OsString>, subcommands: &[String]) -> Vec<OsString> {
+/// Pre-pass over the arguments (`args` excludes the program name):
+///
+/// 1. `--<code>` becomes `--to <code>` when `<code>` is in `langs` (the
+///    languages of the installed packs, or the built-in table). Unknown
+///    codes are left for clap to reject. Nothing after `--` is touched.
+/// 2. `qamus <word>` becomes `qamus lookup <word>` regardless of where
+///    global flags sit: the first argument that is not a global flag (or its
+///    value) decides; if it is no subcommand, help, version or `--about`,
+///    `lookup` is inserted before it.
+fn normalize_args(args: Vec<OsString>, subcommands: &[String], langs: &[String]) -> Vec<OsString> {
+    let mut rewritten: Vec<OsString> = Vec::with_capacity(args.len() + 1);
+    let mut literal = false;
+    for a in args {
+        let lang = a.to_str().and_then(language_flag);
+        match lang {
+            Some(code) if !literal && langs.iter().any(|l| l == code) => {
+                rewritten.push(OsString::from("--to"));
+                rewritten.push(OsString::from(code));
+            }
+            _ => {
+                literal |= a == "--";
+                rewritten.push(a);
+            }
+        }
+    }
+    let mut args = rewritten;
     let mut i = 0;
     while i < args.len() {
         let a = args[i].to_string_lossy();
         if a == "--color" {
             i += 2;
-        } else if a.starts_with("--color=") {
+        } else if a.starts_with("--color=") || a == "--no-pager" {
             i += 1;
         } else {
-            let known = matches!(&*a, "-h" | "--help" | "-V" | "--version")
+            let known = matches!(&*a, "-h" | "--help" | "-V" | "--version" | "--about")
                 || subcommands.iter().any(|s| s.as_str() == &*a);
             if !known {
                 args.insert(i, OsString::from("lookup"));
@@ -156,21 +236,52 @@ const FOUND: u8 = 0;
 const NOT_FOUND: u8 = 1;
 const FAILURE: u8 = 2;
 
+/// Output settings shared by every command.
+#[derive(Clone, Copy)]
+struct Output {
+    color: ColorWhen,
+    no_pager: bool,
+    json: bool,
+}
+
+impl Output {
+    /// Render-then-write: decide colour, strip when plain, page if wanted.
+    fn print(&self, text: String) -> anyhow::Result<()> {
+        let color = out::color_for_stdout(self.color);
+        let page = out::should_page(std::io::stdout().is_terminal(), self.no_pager, self.json);
+        out::emit(&out::finish(text, color), page)?;
+        Ok(())
+    }
+}
+
 fn main() -> ExitCode {
     let cli = Cli::parse_from(normalized_env_args());
-    match cli.global.color {
+    let color: ColorWhen = cli.global.color.into();
+    match color {
         ColorWhen::Auto => {}
         ColorWhen::Always => anstream::ColorChoice::Always.write_global(),
         ColorWhen::Never => anstream::ColorChoice::Never.write_global(),
     }
-    let renderer = Renderer;
+    let mut output = Output {
+        color,
+        no_pager: cli.global.no_pager,
+        json: false,
+    };
 
-    let (json, result) = match cli.command {
-        Some(Command::Lookup(args)) => (args.common.json, lookup(args, &renderer)),
-        Some(Command::Cache { action }) => (false, cache(action, &renderer)),
-        None => {
-            let _ = Cli::command().print_help();
-            return ExitCode::from(FAILURE);
+    let result = if cli.about {
+        about(&output)
+    } else {
+        match cli.command {
+            Some(Command::Lookup(args)) => {
+                output.json = args.json;
+                lookup(args, &output)
+            }
+            Some(Command::Data { action }) => data(action, &mut output),
+            Some(Command::Cache { action }) => cache(action, &output),
+            None => {
+                let _ = Cli::command().print_help();
+                return ExitCode::from(FAILURE);
+            }
         }
     };
 
@@ -179,7 +290,7 @@ fn main() -> ExitCode {
         // `qamus run | head`: the reader went away; not an error.
         Err(err) if is_broken_pipe(&err) => ExitCode::from(FOUND),
         Err(err) => {
-            if json {
+            if output.json {
                 print_json_error(&err);
             } else {
                 let _ = writeln!(anstream::stderr(), "{}", render::error(&err));
@@ -196,58 +307,231 @@ fn is_broken_pipe(err: &anyhow::Error) -> bool {
     })
 }
 
-fn open_dictionary(langs: &[LangCode]) -> anyhow::Result<Dictionary> {
+fn open_dictionary(lang: Option<&LangCode>, refresh: bool) -> anyhow::Result<Dictionary> {
     let cache = Cache::open_default().context("opening the cache")?;
-    Ok(Dictionary::new(
-        cache,
-        vec![Box::new(WiktionarySource::new(langs.to_vec()))],
-    ))
+    let langs = lang.map_or_else(default_langs, |l| vec![l.clone()]);
+    Ok(
+        Dictionary::new(cache, vec![Box::new(WiktionarySource::new(langs))])
+            .with_packs(Pack::open_all().context("opening the installed data packs")?)
+            .with_refresh(refresh),
+    )
 }
 
-fn lookup(args: LookupArgs, r: &Renderer) -> anyhow::Result<u8> {
+fn lookup(args: LookupArgs, output: &Output) -> anyhow::Result<u8> {
     let query = args.words.join(" ");
-    let opts = LookupOptions {
-        langs: args.langs.clone(),
-        refresh: args.common.refresh,
-    };
-    let mut dict = open_dictionary(&args.langs)?;
-    let result = dict.lookup(&query, &opts)?;
-    let mut out = anstream::stdout().lock();
-    match result {
-        Some(res) if args.common.json => {
-            writeln!(out, "{}", serde_json::to_string_pretty(&res)?)?;
+    let mut dict = open_dictionary(args.lang.as_ref(), args.refresh)?;
+    let mut langs = Vec::new();
+    for p in dict.packs() {
+        langs.extend(p.languages()?);
+    }
+    let r = Renderer::new(langs);
+    let lang = args.lang;
+
+    if let Some(to) = args.to {
+        let found = dict.bilingual(&query, &to, lang.as_ref())?;
+        show(found, &query, output, |e| r.bilingual(e), &r)
+    } else if args.def {
+        let found = dict.definition(&query, lang)?;
+        show(found, &query, output, |e| r.definition(e), &r)
+    } else {
+        let found = dict.overview(&query, lang.as_ref())?;
+        show(found, &query, output, |e| r.overview(e), &r)
+    }
+}
+
+/// Print a result (text or JSON) or the not-found outcome.
+fn show<T: Serialize>(
+    found: Option<T>,
+    query: &str,
+    output: &Output,
+    render: impl FnOnce(&T) -> String,
+    r: &Renderer,
+) -> anyhow::Result<u8> {
+    match found {
+        Some(v) if output.json => {
+            let mut value = serde_json::to_value(&v)?;
+            if let Some(obj) = value.as_object_mut() {
+                obj.insert("found".into(), true.into());
+            }
+            output.print(format!("{}\n", serde_json::to_string_pretty(&value)?))?;
             Ok(FOUND)
         }
-        Some(res) => {
-            write!(out, "{}", r.lookup(&res, args.examples))?;
+        Some(v) => {
+            output.print(render(&v))?;
             Ok(FOUND)
         }
-        None if args.common.json => {
-            writeln!(out, "{}", not_found_json(&query))?;
+        None if output.json => {
+            output.print(format!("{}\n", not_found_json(query)))?;
             Ok(NOT_FOUND)
         }
         None => {
-            writeln!(anstream::stderr(), "{}", r.not_found(&query, &args.langs))?;
+            writeln!(anstream::stderr(), "{}", r.not_found(query))?;
             Ok(NOT_FOUND)
         }
     }
 }
 
-fn cache(action: CacheAction, r: &Renderer) -> anyhow::Result<u8> {
+fn data(action: DataAction, output: &mut Output) -> anyhow::Result<u8> {
+    match action {
+        DataAction::Install { name, from } => {
+            let source = from
+                .as_deref()
+                .map_or(InstallSource::Manifest, InstallSource::from_arg);
+            let mut p = ProgressLine::new();
+            let path = qamus_core::install(&name, source, &mut |pr| p.update(pr))?;
+            p.finish();
+            let version = Pack::open(&path)
+                .ok()
+                .and_then(|p| p.meta().get("version").cloned())
+                .unwrap_or_default();
+            println!("Installed {name} {version} at {}", path.display());
+        }
+        DataAction::List { json } => {
+            output.json = json;
+            let packs = qamus_core::list()?;
+            if json {
+                let v: Vec<_> = packs
+                    .iter()
+                    .map(|p| {
+                        serde_json::json!({
+                            "name": p.name, "version": p.version,
+                            "size": p.size, "path": p.path,
+                        })
+                    })
+                    .collect();
+                output.print(format!(
+                    "{}\n",
+                    serde_json::to_string_pretty(
+                        &serde_json::json!({ "schema": JSON_SCHEMA_VERSION, "packs": v })
+                    )?
+                ))?;
+            } else if packs.is_empty() {
+                println!("No data packs installed. Run `qamus data install en-fr`.");
+            } else {
+                for p in &packs {
+                    println!(
+                        "{}  {}  {}  {}",
+                        p.name,
+                        p.version,
+                        render::human_bytes(p.size),
+                        p.path.display()
+                    );
+                }
+            }
+        }
+        DataAction::Remove { name } => {
+            if qamus_core::remove(&name)? {
+                println!("Removed {name}.");
+            } else {
+                writeln!(anstream::stderr(), "No installed pack named '{name}'.")?;
+                return Ok(NOT_FOUND);
+            }
+        }
+    }
+    Ok(FOUND)
+}
+
+/// One-line progress on stderr: rewritten in place on a terminal, one line
+/// per phase otherwise.
+struct ProgressLine {
+    tty: bool,
+    phase: Option<Phase>,
+    last_pct: u64,
+    dirty: bool,
+}
+
+impl ProgressLine {
+    fn new() -> Self {
+        Self {
+            tty: std::io::stderr().is_terminal(),
+            phase: None,
+            last_pct: u64::MAX,
+            dirty: false,
+        }
+    }
+
+    fn update(&mut self, p: Progress) {
+        let label = match p.phase {
+            Phase::Manifest => "Fetching manifest",
+            Phase::Download => "Downloading",
+            Phase::Decompress => "Decompressing",
+            Phase::Validate => "Validating",
+        };
+        let pct = p.total.filter(|t| *t > 0).map(|t| p.done * 100 / t);
+        let mut err = std::io::stderr();
+        if self.phase != Some(p.phase) {
+            if self.dirty {
+                let _ = writeln!(err);
+                self.dirty = false;
+            }
+            self.phase = Some(p.phase);
+            self.last_pct = u64::MAX;
+            if !self.tty {
+                let _ = writeln!(err, "{label}...");
+            }
+        }
+        if !self.tty || pct == Some(self.last_pct) || p.phase == Phase::Validate {
+            return;
+        }
+        self.last_pct = pct.unwrap_or(0);
+        let size = match p.total {
+            Some(t) => format!(
+                "{} / {}",
+                render::human_bytes(p.done),
+                render::human_bytes(t)
+            ),
+            None => render::human_bytes(p.done),
+        };
+        let pct = pct.map(|v| format!(" ({v}%)")).unwrap_or_default();
+        let _ = write!(err, "\r\x1b[2K{label}: {size}{pct}");
+        let _ = err.flush();
+        self.dirty = true;
+    }
+
+    fn finish(&mut self) {
+        if self.dirty {
+            let _ = writeln!(std::io::stderr());
+            self.dirty = false;
+        }
+    }
+}
+
+fn about(output: &Output) -> anyhow::Result<u8> {
+    let mut packs = Vec::new();
+    let mut langs = Vec::new();
+    for path in qamus_core::pack::installed() {
+        let pack = Pack::open(&path)?;
+        langs.extend(pack.languages()?);
+        let name = path
+            .file_stem()
+            .map(|s| s.to_string_lossy().into_owned())
+            .unwrap_or_default();
+        packs.push((name, pack.meta().clone()));
+    }
+    let r = Renderer::new(langs);
+    output.print(r.about(
+        &packs,
+        paths::packs_dir().as_deref(),
+        paths::cache_db().as_deref(),
+    ))?;
+    Ok(FOUND)
+}
+
+fn cache(action: CacheAction, output: &Output) -> anyhow::Result<u8> {
     let mut cache = Cache::open_default().context("opening the cache")?;
-    let mut out = anstream::stdout().lock();
+    let r = Renderer::new(Vec::new());
     match action {
         CacheAction::Stats { json } => {
             let stats = cache.stats(&qamus_core::Ttl::default(), qamus_core::cache::now_unix())?;
             if json {
-                writeln!(out, "{}", serde_json::to_string_pretty(&stats)?)?;
+                println!("{}", serde_json::to_string_pretty(&stats)?);
             } else {
-                write!(out, "{}", r.stats(&stats))?;
+                output.print(r.stats(&stats))?;
             }
         }
         CacheAction::Clear => {
             let report = cache.clear()?;
-            writeln!(out, "Cleared {} cached lookups.", report.lookups)?;
+            println!("Cleared {} cached lookups.", report.lookups);
         }
     }
     Ok(FOUND)
@@ -264,6 +548,9 @@ fn print_json_error(err: &anyhow::Error) {
         Some(Error::Source(SourceError::RateLimited { .. })) => "rate_limited",
         Some(Error::Source(SourceError::Http { .. })) => "http",
         Some(Error::Source(SourceError::Parse { .. })) => "parse",
+        Some(Error::NoPack) => "no_pack",
+        Some(Error::PackSchema { .. } | Error::PackData(_)) => "pack",
+        Some(Error::Install(_) | Error::Checksum { .. }) => "install",
         Some(_) => "cache",
         None => "other",
     };
@@ -276,52 +563,4 @@ fn print_json_error(err: &anyhow::Error) {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    fn run(args: &[&str]) -> Vec<String> {
-        let subs: Vec<String> = ["help", "lookup", "cache"].map(String::from).into();
-        normalize_args(args.iter().map(OsString::from).collect(), &subs)
-            .into_iter()
-            .map(|a| a.to_string_lossy().into_owned())
-            .collect()
-    }
-
-    #[test]
-    fn global_flag_before_subcommand() {
-        assert_eq!(
-            run(&["--color", "never", "cache", "stats"]),
-            ["--color", "never", "cache", "stats"]
-        );
-        assert_eq!(
-            run(&["--color=always", "cache", "clear"]),
-            ["--color=always", "cache", "clear"]
-        );
-    }
-
-    #[test]
-    fn shorthand_inserts_lookup() {
-        assert_eq!(run(&["maison"]), ["lookup", "maison"]);
-        assert_eq!(run(&["ice", "cream"]), ["lookup", "ice", "cream"]);
-        assert_eq!(
-            run(&["--color=never", "maison", "-l", "fr"]),
-            ["--color=never", "lookup", "maison", "-l", "fr"]
-        );
-        assert_eq!(
-            run(&["--color", "never", "élève"]),
-            ["--color", "never", "lookup", "élève"]
-        );
-    }
-
-    #[test]
-    fn empty_and_help_untouched() {
-        assert!(run(&[]).is_empty());
-        assert_eq!(run(&["--help"]), ["--help"]);
-        assert_eq!(run(&["--color", "never", "-V"]), ["--color", "never", "-V"]);
-    }
-
-    #[test]
-    fn explicit_lookup_keeps_colliding_word() {
-        assert_eq!(run(&["lookup", "cache"]), ["lookup", "cache"]);
-    }
-}
+mod tests;

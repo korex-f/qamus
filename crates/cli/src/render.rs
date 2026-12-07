@@ -1,99 +1,193 @@
-//! Human-readable terminal output. Pure formatting: takes core results,
-//! returns strings with ANSI styles (anstream strips them when needed).
+//! Human-readable terminal output in the Oxford-Hachette layout. Pure
+//! formatting: takes core results, returns strings with ANSI styles. The
+//! caller decides whether to keep or strip them (see `main.rs`).
 
+use std::collections::BTreeMap;
 use std::fmt::Write;
+use std::path::Path;
 
 use anstyle::{AnsiColor, Style};
 use qamus_core::cache::now_unix;
 use qamus_core::{
-    LangCode, LookupResult, MatchKind, Provenance, Sense, Stats, lang_name, native_name,
+    BilingualEntry, BilingualSection, Card, DefinitionEntry, DefinitionSense, ExamplePair,
+    ExampleSource, Form, LangCode, LanguageInfo, MatchKind, Origin, Overview, Pronunciation,
+    Provenance, Stats, TranslationItem, lang_name,
 };
 
-const HEADWORD: Style = Style::new().bold().underline();
-const LANG: Style = Style::new()
+const BOLD: Style = Style::new().bold();
+const DIM: Style = Style::new().dimmed();
+const DIM_ITALIC: Style = Style::new().dimmed().italic();
+const ITALIC: Style = Style::new().italic();
+const LETTER: Style = Style::new()
+    .bold()
+    .fg_color(Some(anstyle::Color::Ansi(AnsiColor::Blue)));
+const HEADER: Style = Style::new()
     .bold()
     .fg_color(Some(anstyle::Color::Ansi(AnsiColor::Cyan)));
-const POS: Style = Style::new()
+const REGISTER: Style = Style::new()
     .italic()
     .fg_color(Some(anstyle::Color::Ansi(AnsiColor::Yellow)));
-const NUM: Style = Style::new().dimmed();
-const EXAMPLE: Style = Style::new().italic();
-const DIM: Style = Style::new().dimmed();
-const NOTE: Style = Style::new().fg_color(Some(anstyle::Color::Ansi(AnsiColor::Magenta)));
+const DOMAIN: Style = Style::new().fg_color(Some(anstyle::Color::Ansi(AnsiColor::Magenta)));
 const ERR: Style = Style::new()
     .bold()
     .fg_color(Some(anstyle::Color::Ansi(AnsiColor::Red)));
-const WORD: Style = Style::new().bold();
 
-pub struct Renderer;
+/// Examples shown per sense.
+const MAX_EXAMPLES: usize = 3;
+/// Entries of the closing "More examples" block.
+const MAX_MORE_EXAMPLES: usize = 5;
+/// Register labels shown per sense.
+const MAX_LABELS: usize = 3;
+/// Domain labels shown per sense.
+const MAX_DOMAINS: usize = 2;
+
+pub struct Renderer {
+    langs: Vec<LanguageInfo>,
+}
 
 impl Renderer {
-    pub fn lookup(&self, res: &LookupResult, max_examples: usize) -> String {
+    /// `langs` are the languages of the installed packs (names for headers);
+    /// the built-in table is the fallback.
+    pub fn new(langs: Vec<LanguageInfo>) -> Self {
+        Self { langs }
+    }
+
+    fn name(&self, code: &LangCode) -> String {
+        self.langs
+            .iter()
+            .find(|l| l.code == *code)
+            .map(|l| l.name.clone())
+            .or_else(|| lang_name(code).map(str::to_owned))
+            .unwrap_or_else(|| code.as_str().to_owned())
+    }
+
+    // ---- bilingual entry -------------------------------------------------
+
+    pub fn bilingual(&self, e: &BilingualEntry) -> String {
         let mut o = String::new();
-        let _ = writeln!(o, "{HEADWORD}{}{HEADWORD:#}", res.resolved);
-        if let Some(note) = match_note(res.match_kind, &res.query) {
-            let _ = writeln!(o, "{NOTE}{}{NOTE:#}", note);
+        headword_line(&mut o, &e.headword, &e.pronunciations);
+        match_note(&mut o, e.match_kind, &e.query, &e.headword);
+        for (i, sec) in e.sections.iter().enumerate() {
+            section_line(
+                &mut o,
+                i,
+                &sec.pos_label,
+                &sec.forms,
+                e.target_lang.as_str(),
+            );
+            bilingual_senses(&mut o, sec);
         }
-        for section in &res.languages {
-            let _ = writeln!(o);
-            let _ = writeln!(o, "{LANG}{}{LANG:#}", lang_header(&section.code));
-            for entry in &section.entries {
-                let _ = writeln!(o, "  {POS}{}{POS:#}", entry.pos_label.to_lowercase());
-                for (i, sense) in entry.senses.iter().enumerate() {
-                    self.sense(&mut o, sense, &format!("{}.", i + 1), 4, max_examples);
-                }
+        if !e.more_examples.is_empty() {
+            let _ = writeln!(o, "\n{DIM}More examples{DIM:#}");
+            for ex in e.more_examples.iter().take(MAX_MORE_EXAMPLES) {
+                example(&mut o, ex, 2);
             }
         }
-        let _ = writeln!(o);
-        let _ = writeln!(o, "{}", footer(&res.provenance));
+        let _ = writeln!(o, "\n{}", pack_footer(&e.pack.attribution));
         o
     }
 
-    fn sense(&self, o: &mut String, s: &Sense, label: &str, indent: usize, max_examples: usize) {
-        let pad = " ".repeat(indent);
-        let text_pad = " ".repeat(indent + label.chars().count() + 1);
-        if s.gloss.is_empty() {
-            let _ = writeln!(o, "{pad}{NUM}{label}{NUM:#}");
-        } else {
-            let tags = if s.tags.is_empty() {
-                String::new()
-            } else {
-                format!("{DIM}({}){DIM:#} ", s.tags.join(", "))
-            };
-            let _ = writeln!(o, "{pad}{NUM}{label}{NUM:#} {tags}{}", s.gloss);
-        }
-        for (j, sub) in s.subsenses.iter().enumerate() {
-            self.sense(
-                o,
-                sub,
-                &letter(j),
-                indent + label.chars().count() + 1,
-                max_examples,
-            );
-        }
-        for ex in s.examples.iter().take(max_examples) {
-            let _ = write!(o, "{text_pad}{EXAMPLE}“{}”{EXAMPLE:#}", ex.text);
-            if let Some(tr) = &ex.translation {
-                let _ = write!(o, " {DIM}— {}{DIM:#}", tr);
+    // ---- monolingual definition -------------------------------------------
+
+    pub fn definition(&self, e: &DefinitionEntry) -> String {
+        let mut o = String::new();
+        headword_line(&mut o, &e.headword, &e.pronunciations);
+        let _ = writeln!(o, "{DIM}{}{DIM:#}", self.name(&e.lang));
+        match_note(&mut o, e.match_kind, &e.query, &e.headword);
+        for (i, sec) in e.sections.iter().enumerate() {
+            section_line(&mut o, i, &sec.pos_label, &sec.forms, e.lang.as_str());
+            let w = sec.senses.len().to_string().len();
+            for (n, s) in sec.senses.iter().enumerate() {
+                definition_sense(&mut o, s, &(n + 1).to_string(), 2, w);
             }
-            let _ = writeln!(o);
+            if !sec.synonyms.is_empty() {
+                let _ = writeln!(o, "  {DIM}Synonyms:{DIM:#} {}", sec.synonyms.join(", "));
+            }
         }
-        let hidden = s.examples.len().saturating_sub(max_examples);
-        if hidden > 0 && max_examples > 0 {
-            let _ = writeln!(
-                o,
-                "{text_pad}{DIM}+{hidden} more example{}{DIM:#}",
-                if hidden == 1 { "" } else { "s" }
-            );
+        match (&e.pack, &e.provenance) {
+            (Some(p), _) => {
+                let _ = writeln!(o, "\n{}", pack_footer(&p.attribution));
+            }
+            (None, Some(p)) => {
+                let _ = writeln!(o, "\n{}", rest_footer(p));
+            }
+            _ => {}
         }
+        o
     }
 
-    pub fn not_found(&self, query: &str, langs: &[LangCode]) -> String {
-        let langs: Vec<String> = langs.iter().map(display_name).collect();
-        format!(
-            "{ERR}Not found:{ERR:#} no {} entry for “{query}” on Wiktionary.",
-            langs.join(", ")
-        )
+    // ---- overview ----------------------------------------------------------
+
+    pub fn overview(&self, ov: &Overview) -> String {
+        let mut o = String::new();
+        for (i, card) in ov.cards.iter().enumerate() {
+            match card {
+                Card::Definition {
+                    lang,
+                    headword,
+                    pronunciations,
+                    senses,
+                } => {
+                    if i > 0 {
+                        o.push('\n');
+                    }
+                    let _ = writeln!(o, "{HEADER}Definition — {}{HEADER:#}", self.name(lang));
+                    headword_line(&mut o, headword, pronunciations);
+                    let w = senses.iter().map(|s| s.pos_label.chars().count()).max();
+                    for s in senses {
+                        let pos = pad(&s.pos_label, w.unwrap_or(0));
+                        let _ = writeln!(
+                            o,
+                            "  {DIM_ITALIC}{pos}{DIM_ITALIC:#}  {}{}",
+                            s.gloss,
+                            labels_text(&s.labels, &[])
+                        );
+                    }
+                }
+                Card::Synonyms { words, .. } => {
+                    let _ = writeln!(o, "{DIM}Synonyms:{DIM:#} {}", words.join(", "));
+                }
+                Card::Translation {
+                    source_lang,
+                    target_lang,
+                    senses,
+                } => {
+                    let _ = writeln!(
+                        o,
+                        "{HEADER}{} → {}{HEADER:#}",
+                        self.name(source_lang),
+                        self.name(target_lang)
+                    );
+                    let w = senses.iter().map(|s| s.pos_label.chars().count()).max();
+                    for s in senses {
+                        let pos = pad(&s.pos_label, w.unwrap_or(0));
+                        let ind = s
+                            .indicator
+                            .as_deref()
+                            .map(|i| format!("{DIM}({i}){DIM:#}  "))
+                            .unwrap_or_default();
+                        let _ = writeln!(
+                            o,
+                            "  {DIM_ITALIC}{pos}{DIM_ITALIC:#}  {ind}{}",
+                            translations_text(&s.translations)
+                        );
+                    }
+                }
+            }
+        }
+        if let Some(n) = &ov.notice {
+            let _ = writeln!(o, "\n{REGISTER}{n}{REGISTER:#}");
+        }
+        if !ov.more.is_empty() {
+            let _ = writeln!(o, "\n{DIM}More: {}{DIM:#}", ov.more.join("  "));
+        }
+        o
+    }
+
+    // ---- misc ---------------------------------------------------------------
+
+    pub fn not_found(&self, query: &str) -> String {
+        format!("{ERR}Not found:{ERR:#} no entry for “{query}”.")
     }
 
     pub fn stats(&self, s: &Stats) -> String {
@@ -104,14 +198,65 @@ impl Renderer {
             .map_or("(in memory)".into(), |p| p.display().to_string());
         let _ = writeln!(
             o,
-            "{WORD}Cache{WORD:#}     {path} {DIM}({}){DIM:#}",
+            "{BOLD}Cache{BOLD:#}     {path} {DIM}({}){DIM:#}",
             human_bytes(s.size_bytes)
         );
         let _ = writeln!(
             o,
-            "{WORD}Lookups{WORD:#}   {} found, {} not found {DIM}({} expired){DIM:#}",
+            "{BOLD}Lookups{BOLD:#}   {} found, {} not found {DIM}({} expired){DIM:#}",
             s.lookups_found, s.lookups_not_found, s.lookups_expired
         );
+        o
+    }
+
+    /// `qamus --about`. `packs` are `(file name, pack_meta)` of installed packs.
+    pub fn about(
+        &self,
+        packs: &[(String, BTreeMap<String, String>)],
+        packs_dir: Option<&Path>,
+        cache_db: Option<&Path>,
+    ) -> String {
+        let mut o = String::new();
+        let _ = writeln!(
+            o,
+            "{BOLD}qamus {}{BOLD:#}  English–French dictionary for the terminal",
+            env!("CARGO_PKG_VERSION")
+        );
+        let _ = writeln!(
+            o,
+            "Code licence: {}  ·  {}",
+            env!("CARGO_PKG_LICENSE"),
+            env!("CARGO_PKG_REPOSITORY")
+        );
+        let _ = writeln!(o, "\n{HEADER}Installed data packs{HEADER:#}");
+        if packs.is_empty() {
+            let _ = writeln!(o, "  none: run `qamus data install en-fr`");
+        }
+        for (name, meta) in packs {
+            let get = |k: &str| meta.get(k).map_or("?", String::as_str);
+            let _ = writeln!(o, "  {BOLD}{name}{BOLD:#}  version {}", get("version"));
+            let _ = writeln!(o, "    licence:     {}", get("license"));
+            let _ = writeln!(o, "    attribution: {}", get("attribution"));
+            if let Some(t) = meta.get("tatoeba_export") {
+                let _ = writeln!(o, "    Tatoeba export: {t}");
+            }
+        }
+        let _ = writeln!(o, "\n{HEADER}Credits{HEADER:#}");
+        let _ = writeln!(
+            o,
+            "  Definitions and translations: Wiktionary contributors (CC BY-SA 4.0),\n  \
+             extracted by Wiktextract / Kaikki: Tatu Ylonen, \"Wiktextract: Wiktionary as\n  \
+             Machine-Readable Structured Data\", LREC 2022, pp. 1317-1325. https://kaikki.org"
+        );
+        let _ = writeln!(
+            o,
+            "  Example sentences: Tatoeba (https://tatoeba.org), CC BY 2.0 FR; each pair\n  \
+             keeps its authors (see `--json`)."
+        );
+        let _ = writeln!(o, "\n{HEADER}Paths{HEADER:#}");
+        let show = |p: Option<&Path>| p.map_or("(unknown)".into(), |p| p.display().to_string());
+        let _ = writeln!(o, "  packs: {}", show(packs_dir));
+        let _ = writeln!(o, "  cache: {}", show(cache_db));
         o
     }
 }
@@ -120,36 +265,239 @@ pub fn error(err: &anyhow::Error) -> String {
     format!("{ERR}error:{ERR:#} {err:#}")
 }
 
-fn match_note(kind: MatchKind, query: &str) -> Option<String> {
-    match kind {
-        MatchKind::Exact => None,
-        MatchKind::Lowercased => Some(format!("(searched “{query}” in lowercase)")),
-        MatchKind::DiacriticsStripped => Some(format!("(searched “{query}” without diacritics)")),
-        MatchKind::Inflection => Some(format!("(“{query}” is an inflected form)")),
+// ---- shared pieces -------------------------------------------------------------
+
+fn headword_line(o: &mut String, headword: &str, prons: &[Pronunciation]) {
+    let ipa = ipa_text(prons);
+    if ipa.is_empty() {
+        let _ = writeln!(o, "{BOLD}{headword}{BOLD:#}");
+    } else {
+        let _ = writeln!(o, "{BOLD}{headword}{BOLD:#}  {ipa}");
     }
 }
 
-/// English name from the built-in table, or the code itself.
-fn display_name(code: &LangCode) -> String {
-    lang_name(code).unwrap_or(code.as_str()).to_owned()
-}
-
-fn lang_header(code: &LangCode) -> String {
-    let name = display_name(code);
-    match native_name(code) {
-        Some(native) if native != name => format!("{name} · {native}"),
-        _ => name,
+/// `| BrE x, AmE y |`; one transcription carrying both accents is shown once
+/// without labels. Slashes are stripped. Empty when there is no IPA.
+pub fn ipa_text(prons: &[Pronunciation]) -> String {
+    let mut parts: Vec<String> = Vec::new();
+    for p in prons.iter().take(4) {
+        let ipa = p.ipa.trim().trim_matches('/').trim();
+        if ipa.is_empty() {
+            continue;
+        }
+        let has = |a: &str| p.accents.iter().any(|x| x == a);
+        let label = if has("BrE") && has("AmE") {
+            String::new()
+        } else {
+            p.accents.join("/")
+        };
+        let item = if label.is_empty() {
+            ipa.to_owned()
+        } else {
+            format!("{label} {ipa}")
+        };
+        if !parts.contains(&item) {
+            parts.push(item);
+        }
+    }
+    if parts.is_empty() {
+        String::new()
+    } else {
+        format!("| {} |", parts.join(", "))
     }
 }
 
-fn letter(i: usize) -> String {
+fn match_note(o: &mut String, kind: MatchKind, query: &str, headword: &str) {
+    if kind == MatchKind::Inflection && query != headword {
+        let _ = writeln!(
+            o,
+            "{DIM}“{query}” is an inflected form of {headword}{DIM:#}"
+        );
+    }
+}
+
+/// `B  transitive verb  prét ran  pp run`; a blank line separates sections.
+fn section_line(o: &mut String, index: usize, pos_label: &str, forms: &[Form], target: &str) {
+    let letter = section_letter(index);
+    if index > 0 {
+        o.push('\n');
+    }
+    let _ = write!(o, "{LETTER}{letter}{LETTER:#}  {BOLD}{pos_label}{BOLD:#}");
+    for (label, form) in verb_forms(forms, target) {
+        let _ = write!(o, "  {DIM_ITALIC}{label}{DIM_ITALIC:#} {form}");
+    }
+    o.push('\n');
+}
+
+fn section_letter(i: usize) -> String {
     match u8::try_from(i).ok().filter(|&n| n < 26) {
-        Some(n) => format!("{}.", (b'a' + n) as char),
-        None => format!("{}.", i + 1),
+        Some(n) => ((b'A' + n) as char).to_string(),
+        None => (i + 1).to_string(),
     }
 }
 
-fn footer(p: &Provenance) -> String {
+/// Labels of the past and past-participle forms, in the target language.
+fn form_label(target: &str, past_participle: bool) -> &'static str {
+    match (target, past_participle) {
+        ("fr", false) => "prét",
+        ("fr", true) => "pp",
+        (_, false) => "past",
+        (_, true) => "pp",
+    }
+}
+
+/// Past and past participle only (the present participle is dropped). A form
+/// the importer merged as past participle but flagged colloquial/nonstandard
+/// ("ran") is the past tense. One form per label.
+fn verb_forms(forms: &[Form], target: &str) -> Vec<(&'static str, String)> {
+    let mut out: Vec<(&'static str, String)> = Vec::new();
+    for f in forms {
+        let has = |t: &str| f.tags.iter().any(|x| x == t);
+        if !has("past") {
+            continue;
+        }
+        let pp = has("participle") && !(has("colloquial") || has("nonstandard"));
+        let label = form_label(target, pp);
+        if !out.iter().any(|(l, _)| *l == label) {
+            out.push((label, f.form.clone()));
+        }
+    }
+    // Past first, then pp.
+    out.sort_by_key(|(l, _)| *l == "pp");
+    out
+}
+
+fn bilingual_senses(o: &mut String, sec: &BilingualSection) {
+    let w = sec.senses.len().to_string().len();
+    let indent = 2 + w + 2;
+    for (i, s) in sec.senses.iter().enumerate() {
+        let mut line = format!("  {DIM}{:>w$}{DIM:#}  ", i + 1);
+        if let Some(ind) = &s.indicator {
+            let _ = write!(line, "{DIM}({ind}){DIM:#}  ");
+        }
+        line.push_str(&translations_text(&s.translations));
+        if !s.collocates.is_empty() {
+            let _ = write!(line, "  {ITALIC}[{}]{ITALIC:#}", s.collocates.join(", "));
+        }
+        let mut labels = s.labels.clone();
+        for t in &s.translations {
+            for l in &t.labels {
+                if !labels.contains(l) {
+                    labels.push(l.clone());
+                }
+            }
+        }
+        line.push_str(&labels_text(&labels, &s.domains));
+        line.push(';');
+        if s.origin == Origin::ReverseGloss {
+            let _ = write!(line, "  {DIM}(from French entry){DIM:#}");
+        }
+        let _ = writeln!(o, "{line}");
+        for ex in s.examples.iter().take(MAX_EXAMPLES) {
+            example(o, ex, indent);
+        }
+    }
+}
+
+/// `course f, élan m (in sport)`, words bold, gender dim italic.
+fn translations_text(items: &[TranslationItem]) -> String {
+    items
+        .iter()
+        .map(|t| {
+            let mut s = format!("{BOLD}{}{BOLD:#}", t.word);
+            if let Some(g) = &t.gender {
+                let _ = write!(s, " {DIM_ITALIC}{g}{DIM_ITALIC:#}");
+            }
+            if let Some(n) = &t.note {
+                let _ = write!(s, " {DIM}({n}){DIM:#}");
+            }
+            s
+        })
+        .collect::<Vec<_>>()
+        .join(", ")
+}
+
+/// Register labels (one colour) then domains (another), each preceded by two spaces.
+fn labels_text(labels: &[String], domains: &[String]) -> String {
+    let mut s = String::new();
+    for l in labels.iter().take(MAX_LABELS) {
+        let _ = write!(s, "  {REGISTER}{l}{REGISTER:#}");
+    }
+    for d in domains.iter().take(MAX_DOMAINS) {
+        let _ = write!(s, "  {DOMAIN}{}{DOMAIN:#}", title_case(d));
+    }
+    s
+}
+
+fn title_case(s: &str) -> String {
+    s.split(' ')
+        .map(|w| {
+            let mut c = w.chars();
+            match c.next() {
+                Some(f) => f.to_uppercase().chain(c).collect::<String>(),
+                None => String::new(),
+            }
+        })
+        .collect::<Vec<_>>()
+        .join(" ")
+}
+
+/// `▸ text` with the translation on the next line, dim.
+fn example(o: &mut String, ex: &ExamplePair, indent: usize) {
+    let pad = " ".repeat(indent);
+    let tatoeba = if ex.source == ExampleSource::Tatoeba {
+        format!(" {DIM}(Tatoeba){DIM:#}")
+    } else {
+        String::new()
+    };
+    let _ = writeln!(o, "{pad}▸ {}{tatoeba}", ex.text);
+    if let Some(t) = &ex.translation {
+        let _ = writeln!(o, "{pad}  {DIM}{t}{DIM:#}");
+    }
+}
+
+fn definition_sense(o: &mut String, s: &DefinitionSense, label: &str, indent: usize, w: usize) {
+    let pad = " ".repeat(indent);
+    let mut line = format!("{pad}{DIM}{label:>w$}{DIM:#}  ");
+    if let Some(q) = &s.qualifier {
+        let _ = write!(line, "{DIM}({q}){DIM:#}  ");
+    }
+    line.push_str(&s.gloss);
+    line.push_str(&labels_text(&s.labels, &s.domains));
+    let _ = writeln!(o, "{line}");
+    let text_indent = indent + w + 2;
+    for ex in s.examples.iter().take(MAX_EXAMPLES) {
+        example(o, ex, text_indent);
+    }
+    for (j, sub) in s.subsenses.iter().enumerate() {
+        let l = match u8::try_from(j).ok().filter(|&n| n < 26) {
+            Some(n) => ((b'a' + n) as char).to_string(),
+            None => (j + 1).to_string(),
+        };
+        definition_sense(o, sub, &l, text_indent, 1);
+    }
+}
+
+fn pad(s: &str, width: usize) -> String {
+    format!("{s:<width$}")
+}
+
+/// The importer's attribution is a full notice; the footer only needs the
+/// short form (the notice itself is in `--about` and `--json`).
+fn pack_footer(attribution: &str) -> String {
+    let short = if attribution.chars().count() <= 100 && !attribution.is_empty() {
+        attribution.to_owned()
+    } else {
+        let mut parts = vec!["Wiktionary via Kaikki (CC BY-SA 4.0)"];
+        if attribution.contains("Tatoeba") {
+            parts.push("Tatoeba (CC BY 2.0 FR)");
+        }
+        parts.join(" · ")
+    };
+    format!("{DIM}{short} · qamus --about{DIM:#}")
+}
+
+fn rest_footer(p: &Provenance) -> String {
     let age = human_age(now_unix().saturating_sub(p.fetched_at));
     let freshness = match (p.cached, p.stale) {
         (_, true) => format!("offline — showing cached copy from {age} ago"),
@@ -168,7 +516,7 @@ fn human_age(secs: i64) -> String {
     }
 }
 
-fn human_bytes(b: u64) -> String {
+pub fn human_bytes(b: u64) -> String {
     const UNITS: [&str; 4] = ["B", "KiB", "MiB", "GiB"];
     let mut v = b as f64;
     let mut u = 0;
@@ -180,24 +528,5 @@ fn human_bytes(b: u64) -> String {
         format!("{b} B")
     } else {
         format!("{v:.1} {}", UNITS[u])
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn letters_then_numbers() {
-        assert_eq!(letter(0), "a.");
-        assert_eq!(letter(25), "z.");
-        assert_eq!(letter(26), "27.");
-    }
-
-    #[test]
-    fn sizes_and_ages() {
-        assert_eq!(human_bytes(512), "512 B");
-        assert_eq!(human_bytes(1536), "1.5 KiB");
-        assert_eq!(human_age(7200), "2 h");
     }
 }

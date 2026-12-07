@@ -474,6 +474,7 @@ dependencies = [
  "anyhow",
  "clap",
  "qamus-core",
+ "serde",
  "serde_json",
 ]
 
