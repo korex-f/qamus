@@ -5,7 +5,8 @@
 //!   definitions: [{definition, examples?, parsedExamples?}]}` with HTML
 //!   strings. 404 = no page. Unkeyed languages (dialects, …) are under
 //!   `other` and ignored.
-//! * Translations: action API page wikitext, parsed by [`super::wikitext`].
+//!
+//! Only the language keys passed to [`WiktionarySource::new`] are read.
 
 use std::collections::HashMap;
 use std::time::Duration;
@@ -13,21 +14,19 @@ use std::time::Duration;
 use percent_encoding::{AsciiSet, NON_ALPHANUMERIC, utf8_percent_encode};
 use serde::Deserialize;
 
-use super::wikitext::{self, Block};
 use super::{Source, SourceError, SourceKind};
 use crate::html;
-use crate::model::{Entry, Example, Lang, Sense, TranslationGroup, normalize_pos};
+use crate::model::{Entry, Example, LangCode, Sense, normalize_pos};
 
 const HOST: &str = "en.wiktionary.org";
 const REST_BASE: &str = "https://en.wiktionary.org/api/rest_v1/page/definition/";
-const ACTION_BASE: &str = "https://en.wiktionary.org/w/api.php?action=query&format=json&formatversion=2&prop=revisions&rvprop=content&rvslots=main&redirects=1&titles=";
 const MAX_BODY: u64 = 20 * 1024 * 1024;
 
 /// Wikimedia's User-Agent policy requires a descriptive agent with contact info.
 pub const USER_AGENT: &str = concat!(
     "qamus/",
     env!("CARGO_PKG_VERSION"),
-    " (https://github.com/korex-f/qamus; multi-language dictionary)"
+    " (https://github.com/korex-f/qamus; English-French dictionary)"
 );
 
 /// Characters left unescaped in a title path segment.
@@ -39,16 +38,13 @@ const TITLE: &AsciiSet = &NON_ALPHANUMERIC
 
 pub struct WiktionarySource {
     agent: ureq::Agent,
-}
-
-impl Default for WiktionarySource {
-    fn default() -> Self {
-        Self::new()
-    }
+    /// Language keys read from the response, in output order.
+    langs: Vec<LangCode>,
 }
 
 impl WiktionarySource {
-    pub fn new() -> Self {
+    /// A source that reads only the given language sections of each page.
+    pub fn new(langs: Vec<LangCode>) -> Self {
         let agent = ureq::Agent::config_builder()
             .user_agent(USER_AGENT)
             .timeout_connect(Some(Duration::from_secs(5)))
@@ -56,7 +52,7 @@ impl WiktionarySource {
             .http_status_as_error(false)
             .build()
             .into();
-        Self { agent }
+        Self { agent, langs }
     }
 
     /// GET `url`; `Ok(None)` on 404.
@@ -103,18 +99,20 @@ impl WiktionarySource {
             .map(Some)
             .map_err(map_ureq_error)
     }
-
-    fn wikitext(&self, title: &str) -> Result<Option<String>, SourceError> {
-        let Some(body) = self.get(&format!("{ACTION_BASE}{}", encode_title(title)))? else {
-            return Ok(None);
-        };
-        wikitext::extract_wikitext(&body).map_err(|e| parse_error(e.to_string()))
-    }
 }
 
 impl Source for WiktionarySource {
     fn id(&self) -> &'static str {
         "wiktionary"
+    }
+
+    /// `wiktionary:en,fr`: the language set is part of the key, so a row
+    /// cached for `-l en` never masks the French entries of the same page.
+    fn cache_key(&self) -> String {
+        let mut codes: Vec<&str> = self.langs.iter().map(LangCode::as_str).collect();
+        codes.sort_unstable();
+        codes.dedup();
+        format!("{}:{}", self.id(), codes.join(","))
     }
 
     fn kind(&self) -> SourceKind {
@@ -125,49 +123,10 @@ impl Source for WiktionarySource {
         let Some(body) = self.get(&format!("{REST_BASE}{}", encode_title(title)))? else {
             return Ok(None);
         };
-        parse_definitions(title, &body)
+        parse_definitions(title, &body, &self.langs)
             .map(Some)
             .map_err(|e| parse_error(e.to_string()))
     }
-
-    fn translations(&self, title: &str) -> Result<Option<Vec<TranslationGroup>>, SourceError> {
-        let Some(text) = self.wikitext(title)? else {
-            return Ok(None);
-        };
-        let blocks = wikitext::parse_translations(&text);
-
-        let needs_subpage = blocks.iter().any(|b| matches!(b, Block::Subpage { .. }));
-        let sub_blocks = if needs_subpage {
-            self.wikitext(&format!("{title}/translations"))?
-                .map(|t| wikitext::parse_translations(&t))
-                .unwrap_or_default()
-        } else {
-            Vec::new()
-        };
-        Ok(Some(resolve_subpages(blocks, &sub_blocks)))
-    }
-
-    fn has_translations(&self) -> bool {
-        true
-    }
-}
-
-/// Replace each `Subpage { pos }` marker with the subpage's groups for that POS.
-pub fn resolve_subpages(main: Vec<Block>, subpage: &[Block]) -> Vec<TranslationGroup> {
-    let mut out = Vec::new();
-    for block in main {
-        match block {
-            Block::Group(g) => out.push(g),
-            Block::Subpage { pos_label } => {
-                let pos = normalize_pos(&pos_label);
-                out.extend(subpage.iter().filter_map(|b| match b {
-                    Block::Group(g) if g.pos == pos => Some(g.clone()),
-                    _ => None,
-                }));
-            }
-        }
-    }
-    out
 }
 
 /// Wiktionary titles use `_` for spaces; everything else is percent-encoded.
@@ -200,12 +159,17 @@ struct RawExample {
     translation: Option<String>,
 }
 
-/// Parse a REST definition response into entries for the supported languages.
-pub fn parse_definitions(title: &str, json: &str) -> Result<Vec<Entry>, serde_json::Error> {
+/// Parse a REST definition response into entries for the given languages
+/// (keys absent from the response are skipped; output follows `langs` order).
+pub fn parse_definitions(
+    title: &str,
+    json: &str,
+    langs: &[LangCode],
+) -> Result<Vec<Entry>, serde_json::Error> {
     let mut by_lang: HashMap<String, serde_json::Value> = serde_json::from_str(json)?;
     let mut entries = Vec::new();
-    for lang in Lang::ALL {
-        let Some(value) = by_lang.remove(lang.code()) else {
+    for lang in langs {
+        let Some(value) = by_lang.remove(lang.as_str()) else {
             continue;
         };
         let raw: Vec<RawEntry> = serde_json::from_value(value)?;
@@ -233,7 +197,7 @@ pub fn parse_definitions(title: &str, json: &str) -> Result<Vec<Entry>, serde_js
             }
             entries.push(Entry {
                 word: title.to_owned(),
-                lang,
+                lang: lang.clone(),
                 pos: normalize_pos(&r.part_of_speech),
                 pos_label: r.part_of_speech.trim().to_owned(),
                 senses,
@@ -437,9 +401,21 @@ mod tests {
     #[test]
     fn encodes_titles() {
         assert_eq!(encode_title("ice cream"), "ice_cream");
-        assert_eq!(encode_title("كتاب"), "%D9%83%D8%AA%D8%A7%D8%A8");
+        assert_eq!(encode_title("élève"), "%C3%A9l%C3%A8ve");
         assert_eq!(encode_title("AC/DC"), "AC%2FDC");
-        assert_eq!(encode_title("run/translations"), "run%2Ftranslations");
+    }
+
+    #[test]
+    fn cache_key_includes_sorted_languages() {
+        let langs = |cs: &[&str]| cs.iter().map(|c| c.parse().unwrap()).collect();
+        let a = WiktionarySource::new(langs(&["fr", "en"]));
+        let b = WiktionarySource::new(langs(&["en", "fr", "en"]));
+        assert_eq!(a.cache_key(), "wiktionary:en,fr");
+        assert_eq!(a.cache_key(), b.cache_key());
+        assert_ne!(
+            a.cache_key(),
+            WiktionarySource::new(langs(&["en"])).cache_key()
+        );
     }
 
     #[test]

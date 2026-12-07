@@ -1,19 +1,19 @@
-//! SQLite cache and (future) offline store. Schema: `migrations/*.sql`.
+//! SQLite cache for the online REST fallback. Schema: `migrations/cache/*.sql`.
+//!
+//! One row per `(source, title)` fetched, including negative results. Entries
+//! are stored as one JSON array per row.
 
-use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
-use rusqlite::{Connection, OptionalExtension, Transaction, params};
-use serde::Serialize;
+use rusqlite::{Connection, OptionalExtension, params};
+use serde::{Deserialize, Serialize};
 
 use crate::Error;
-use crate::model::{Entry, Example, Lang, Sense, Translation, TranslationGroup};
-use crate::normalize::search_key;
-use crate::source::SourceKind;
+use crate::model::{Entry, LangCode, Sense};
 
 /// Ordered migrations; index + 1 is the resulting `PRAGMA user_version`.
-const MIGRATIONS: &[&str] = &[include_str!("../migrations/0001_init.sql")];
+const MIGRATIONS: &[&str] = &[include_str!("../migrations/cache/0001_init.sql")];
 
 /// How long online results stay fresh.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -42,7 +42,7 @@ impl Ttl {
     }
 }
 
-/// Bookkeeping row for an online lookup.
+/// Bookkeeping for one cached title.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct CachedStatus {
     pub found: bool,
@@ -53,27 +53,14 @@ pub struct CachedStatus {
 pub struct Stats {
     pub path: Option<PathBuf>,
     pub size_bytes: u64,
-    pub entries: u64,
-    pub senses: u64,
-    pub examples: u64,
-    pub translations: u64,
     pub lookups_found: u64,
     pub lookups_not_found: u64,
     pub lookups_expired: u64,
-    pub sources: Vec<SourceStats>,
-}
-
-#[derive(Debug, Clone, Serialize)]
-pub struct SourceStats {
-    pub name: String,
-    pub kind: String,
-    pub entries: u64,
 }
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize)]
 pub struct ClearReport {
     pub lookups: u64,
-    pub entries: u64,
 }
 
 pub fn now_unix() -> i64 {
@@ -81,6 +68,27 @@ pub fn now_unix() -> i64 {
         .duration_since(UNIX_EPOCH)
         .map(|d| d.as_secs() as i64)
         .unwrap_or(0)
+}
+
+/// Cache-private JSON shape of an [`Entry`]. Unlike `Entry`'s public
+/// `Serialize` (the `--json` contract, which omits `word` and `lang`), this
+/// keeps them so a row round-trips on its own.
+#[derive(Serialize)]
+struct StoredEntryRef<'a> {
+    word: &'a str,
+    lang: &'a LangCode,
+    pos: &'a str,
+    pos_label: &'a str,
+    senses: &'a [Sense],
+}
+
+#[derive(Deserialize)]
+struct StoredEntry {
+    word: String,
+    lang: LangCode,
+    pos: String,
+    pos_label: String,
+    senses: Vec<Sense>,
 }
 
 pub struct Cache {
@@ -99,7 +107,7 @@ impl Cache {
         Self::init(conn, Some(path.to_owned()))
     }
 
-    /// Open the default database at `$XDG_CACHE_HOME/qamus/qamus.sqlite3`.
+    /// Open the default database at `$XDG_CACHE_HOME/qamus/cache.sqlite3`.
     pub fn open_default() -> Result<Self, Error> {
         let path = crate::paths::cache_db().ok_or(Error::NoCacheDir)?;
         Self::open(&path)
@@ -110,7 +118,6 @@ impl Cache {
     }
 
     fn init(mut conn: Connection, path: Option<PathBuf>) -> Result<Self, Error> {
-        conn.pragma_update(None, "foreign_keys", "ON")?;
         conn.busy_timeout(Duration::from_secs(3))?;
         migrate(&mut conn)?;
         Ok(Self { conn, path })
@@ -126,14 +133,13 @@ impl Cache {
             .pragma_query_value(None, "user_version", |r| r.get(0))?)
     }
 
-    /// Lookup bookkeeping for `(source, query)`, if this title was ever fetched.
-    pub fn status(&self, source: &str, query: &str) -> Result<Option<CachedStatus>, Error> {
+    /// Bookkeeping for `(source, title)`, if this title was ever fetched.
+    pub fn status(&self, source: &str, title: &str) -> Result<Option<CachedStatus>, Error> {
         Ok(self
             .conn
             .query_row(
-                "SELECT l.status, l.fetched_at FROM lookups l JOIN sources s ON s.id = l.source_id
-                 WHERE s.name = ?1 AND l.query = ?2",
-                params![source, query],
+                "SELECT status, fetched_at FROM rest_cache WHERE source = ?1 AND title = ?2",
+                params![source, title],
                 |r| {
                     Ok(CachedStatus {
                         found: r.get::<_, String>(0)? == "found",
@@ -144,263 +150,83 @@ impl Cache {
             .optional()?)
     }
 
-    /// Entries stored for `word` by `source`, in page order.
-    pub fn entries(&self, source: &str, word: &str) -> Result<Vec<Entry>, Error> {
-        let mut stmt = self.conn.prepare_cached(
-            "SELECT e.id, e.lang, e.pos, e.pos_label FROM entries e JOIN sources s ON s.id = e.source_id
-             WHERE s.name = ?1 AND e.word = ?2 ORDER BY e.ord",
-        )?;
-        let rows = stmt
-            .query_map(params![source, word], |r| {
-                Ok((
-                    r.get::<_, i64>(0)?,
-                    r.get::<_, String>(1)?,
-                    r.get::<_, String>(2)?,
-                    r.get::<_, String>(3)?,
-                ))
-            })?
-            .collect::<Result<Vec<_>, _>>()?;
-
-        let mut entries = Vec::with_capacity(rows.len());
-        for (id, lang, pos, pos_label) in rows {
-            let Some(lang) = Lang::from_code(&lang) else {
-                continue;
-            };
-            entries.push(Entry {
-                word: word.to_owned(),
-                lang,
-                pos,
-                pos_label,
-                senses: self.senses(id)?,
-            });
-        }
-        Ok(entries)
+    /// Entries cached for `(source, title)`; empty when absent or not found.
+    pub fn entries(&self, source: &str, title: &str) -> Result<Vec<Entry>, Error> {
+        let json: Option<String> = self
+            .conn
+            .query_row(
+                "SELECT entries FROM rest_cache WHERE source = ?1 AND title = ?2",
+                params![source, title],
+                |r| r.get(0),
+            )
+            .optional()?
+            .flatten();
+        let Some(json) = json else {
+            return Ok(Vec::new());
+        };
+        let stored: Vec<StoredEntry> = serde_json::from_str(&json)?;
+        Ok(stored
+            .into_iter()
+            .map(|s| Entry {
+                word: s.word,
+                lang: s.lang,
+                pos: s.pos,
+                pos_label: s.pos_label,
+                senses: s.senses,
+            })
+            .collect())
     }
 
-    fn senses(&self, entry_id: i64) -> Result<Vec<Sense>, Error> {
-        let mut stmt = self.conn.prepare_cached(
-            "SELECT id, parent_id, gloss, tags FROM senses WHERE entry_id = ?1 ORDER BY ord",
-        )?;
-        let rows = stmt
-            .query_map([entry_id], |r| {
-                Ok((
-                    r.get::<_, i64>(0)?,
-                    r.get::<_, Option<i64>>(1)?,
-                    r.get::<_, String>(2)?,
-                    r.get::<_, Option<String>>(3)?,
-                ))
-            })?
-            .collect::<Result<Vec<_>, _>>()?;
-
-        let mut stmt = self.conn.prepare_cached(
-            "SELECT x.sense_id, x.text, x.translation FROM examples x JOIN senses s ON s.id = x.sense_id
-             WHERE s.entry_id = ?1 ORDER BY x.sense_id, x.ord",
-        )?;
-        let mut examples: HashMap<i64, Vec<Example>> = HashMap::new();
-        for row in stmt.query_map([entry_id], |r| {
-            Ok((r.get::<_, i64>(0)?, r.get(1)?, r.get(2)?))
-        })? {
-            let (sense_id, text, translation) = row?;
-            examples
-                .entry(sense_id)
-                .or_default()
-                .push(Example { text, translation });
-        }
-
-        // Build the tree: children keyed by parent, in `ord` order.
-        let mut children: HashMap<Option<i64>, Vec<(i64, Sense)>> = HashMap::new();
-        for (id, parent, gloss, tags) in rows {
-            let sense = Sense {
-                gloss,
-                tags: tags.as_deref().map(parse_tags).unwrap_or_default(),
-                examples: examples.remove(&id).unwrap_or_default(),
-                subsenses: Vec::new(),
-            };
-            children.entry(parent).or_default().push((id, sense));
-        }
-        fn build(
-            parent: Option<i64>,
-            children: &mut HashMap<Option<i64>, Vec<(i64, Sense)>>,
-        ) -> Vec<Sense> {
-            let Some(list) = children.remove(&parent) else {
-                return Vec::new();
-            };
-            list.into_iter()
-                .map(|(id, mut s)| {
-                    s.subsenses = build(Some(id), children);
-                    s
-                })
-                .collect()
-        }
-        Ok(build(None, &mut children))
-    }
-
-    /// Replace everything `source` holds for `query` with `entries`, mark it found.
-    pub fn store_entries(
+    /// Store (or replace) the entries for `(source, title)` and mark it found.
+    pub fn store_found(
         &mut self,
         source: &str,
-        kind: SourceKind,
-        query: &str,
+        title: &str,
         entries: &[Entry],
         now: i64,
     ) -> Result<(), Error> {
-        let tx = self.conn.transaction()?;
-        let source_id = replace_start(&tx, source, kind, query)?;
-        for (ord, e) in entries.iter().enumerate() {
-            let entry_id = insert_entry(&tx, source_id, query, e.lang, &e.pos, &e.pos_label, ord)?;
-            for (i, s) in e.senses.iter().enumerate() {
-                insert_sense(&tx, entry_id, None, i, s)?;
-            }
-        }
-        mark(&tx, source_id, query, true, now)?;
-        tx.commit()?;
-        Ok(())
+        let stored: Vec<StoredEntryRef<'_>> = entries
+            .iter()
+            .map(|e| StoredEntryRef {
+                word: &e.word,
+                lang: &e.lang,
+                pos: &e.pos,
+                pos_label: &e.pos_label,
+                senses: &e.senses,
+            })
+            .collect();
+        let json = serde_json::to_string(&stored)?;
+        self.put(source, title, "found", now, Some(&json))
     }
 
-    /// Record that `source` has no page `query` (negative cache).
-    pub fn store_not_found(
+    /// Record that `source` has no page `title` (negative cache).
+    pub fn store_not_found(&mut self, source: &str, title: &str, now: i64) -> Result<(), Error> {
+        self.put(source, title, "not_found", now, None)
+    }
+
+    fn put(
         &mut self,
         source: &str,
-        kind: SourceKind,
-        query: &str,
+        title: &str,
+        status: &str,
         now: i64,
+        entries: Option<&str>,
     ) -> Result<(), Error> {
-        let tx = self.conn.transaction()?;
-        let source_id = replace_start(&tx, source, kind, query)?;
-        mark(&tx, source_id, query, false, now)?;
-        tx.commit()?;
-        Ok(())
-    }
-
-    /// Translation groups stored for English `word` by `source`, in page order.
-    pub fn translations(&self, source: &str, word: &str) -> Result<Vec<TranslationGroup>, Error> {
-        let mut stmt = self.conn.prepare_cached(
-            "SELECT e.pos, e.pos_label, t.group_ord, t.sense_hint, t.target_lang, t.target_word,
-                    t.alt, t.roman, t.tags
-             FROM translations t
-             JOIN entries e ON e.id = t.entry_id
-             JOIN sources s ON s.id = e.source_id
-             WHERE s.name = ?1 AND e.word = ?2
-             ORDER BY t.group_ord, t.ord",
+        self.conn.execute(
+            "INSERT OR REPLACE INTO rest_cache (source, title, status, fetched_at, entries)
+             VALUES (?1, ?2, ?3, ?4, ?5)",
+            params![source, title, status, now, entries],
         )?;
-        let mut groups: Vec<TranslationGroup> = Vec::new();
-        let mut last_group: Option<i64> = None;
-        let mut rows = stmt.query(params![source, word])?;
-        while let Some(r) = rows.next()? {
-            let group_ord: i64 = r.get(2)?;
-            if last_group != Some(group_ord) {
-                last_group = Some(group_ord);
-                groups.push(TranslationGroup {
-                    pos: r.get(0)?,
-                    pos_label: r.get(1)?,
-                    sense: r.get(3)?,
-                    translations: Vec::new(),
-                    see: Vec::new(),
-                });
-            }
-            let group = groups.last_mut().expect("pushed above");
-            let target_word: String = r.get(5)?;
-            let tags = r
-                .get::<_, Option<String>>(8)?
-                .as_deref()
-                .map(parse_tags)
-                .unwrap_or_default();
-            if tags.iter().any(|t| t == "see") {
-                group.see.push(target_word);
-                continue;
-            }
-            let Some(lang) = Lang::from_code(&r.get::<_, String>(4)?) else {
-                continue;
-            };
-            group.translations.push(Translation {
-                lang,
-                word: target_word,
-                alt: r.get(6)?,
-                roman: r.get(7)?,
-                gender: (!tags.is_empty()).then(|| tags.join(", ")),
-            });
-        }
-        Ok(groups)
-    }
-
-    /// Replace the translation groups `source` holds for English `query`, mark it found.
-    pub fn store_translations(
-        &mut self,
-        source: &str,
-        kind: SourceKind,
-        query: &str,
-        groups: &[TranslationGroup],
-        now: i64,
-    ) -> Result<(), Error> {
-        let tx = self.conn.transaction()?;
-        let source_id = replace_start(&tx, source, kind, query)?;
-        // One stub entry (no senses) per part of speech, in order of appearance.
-        let mut entry_ids: HashMap<&str, i64> = HashMap::new();
-        for (group_ord, g) in groups.iter().enumerate() {
-            let entry_id = match entry_ids.get(g.pos.as_str()) {
-                Some(&id) => id,
-                None => {
-                    let id = insert_entry(
-                        &tx,
-                        source_id,
-                        query,
-                        Lang::En,
-                        &g.pos,
-                        &g.pos_label,
-                        entry_ids.len(),
-                    )?;
-                    entry_ids.insert(&g.pos, id);
-                    id
-                }
-            };
-            let mut insert = tx.prepare_cached(
-                "INSERT INTO translations (entry_id, group_ord, ord, sense_hint, target_lang,
-                    target_word, target_word_norm, alt, roman, tags)
-                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)",
-            )?;
-            let mut ord: i64 = 0;
-            for t in &g.translations {
-                let tags = t.gender.as_deref().map(|g| {
-                    serde_json::to_string(&g.split(", ").collect::<Vec<_>>()).unwrap_or_default()
-                });
-                insert.execute(params![
-                    entry_id,
-                    group_ord as i64,
-                    ord,
-                    g.sense,
-                    t.lang.code(),
-                    t.word,
-                    search_key(&t.word),
-                    t.alt,
-                    t.roman,
-                    tags
-                ])?;
-                ord += 1;
-            }
-            for see in &g.see {
-                insert.execute(params![
-                    entry_id,
-                    group_ord as i64,
-                    ord,
-                    g.sense,
-                    "en",
-                    see,
-                    search_key(see),
-                    None::<String>,
-                    None::<String>,
-                    r#"["see"]"#
-                ])?;
-                ord += 1;
-            }
-        }
-        mark(&tx, source_id, query, true, now)?;
-        tx.commit()?;
         Ok(())
     }
 
     pub fn stats(&self, ttl: &Ttl, now: i64) -> Result<Stats, Error> {
-        let count = |sql: &str| -> Result<u64, Error> {
-            Ok(self.conn.query_row(sql, [], |r| r.get::<_, i64>(0))? as u64)
+        let count = |status: &str| -> Result<u64, Error> {
+            Ok(self.conn.query_row(
+                "SELECT COUNT(*) FROM rest_cache WHERE status = ?1",
+                [status],
+                |r| r.get::<_, i64>(0),
+            )? as u64)
         };
         let page_count: i64 = self
             .conn
@@ -409,7 +235,7 @@ impl Cache {
             .conn
             .pragma_query_value(None, "page_size", |r| r.get(0))?;
         let expired: i64 = self.conn.query_row(
-            "SELECT COUNT(*) FROM lookups WHERE
+            "SELECT COUNT(*) FROM rest_cache WHERE
                (status = 'found' AND fetched_at <= ?1) OR (status = 'not_found' AND fetched_at <= ?2)",
             params![
                 now - ttl.found.as_secs() as i64,
@@ -417,19 +243,6 @@ impl Cache {
             ],
             |r| r.get(0),
         )?;
-        let mut stmt = self.conn.prepare(
-            "SELECT s.name, s.kind, COUNT(e.id) FROM sources s LEFT JOIN entries e ON e.source_id = s.id
-             GROUP BY s.id ORDER BY s.name",
-        )?;
-        let sources = stmt
-            .query_map([], |r| {
-                Ok(SourceStats {
-                    name: r.get(0)?,
-                    kind: r.get(1)?,
-                    entries: r.get::<_, i64>(2)? as u64,
-                })
-            })?
-            .collect::<Result<Vec<_>, _>>()?;
         let wal = self
             .path
             .as_ref()
@@ -438,41 +251,17 @@ impl Cache {
         Ok(Stats {
             path: self.path.clone(),
             size_bytes: (page_count * page_size) as u64 + wal,
-            entries: count("SELECT COUNT(*) FROM entries")?,
-            senses: count("SELECT COUNT(*) FROM senses")?,
-            examples: count("SELECT COUNT(*) FROM examples")?,
-            translations: count("SELECT COUNT(*) FROM translations")?,
-            lookups_found: count("SELECT COUNT(*) FROM lookups WHERE status = 'found'")?,
-            lookups_not_found: count("SELECT COUNT(*) FROM lookups WHERE status = 'not_found'")?,
+            lookups_found: count("found")?,
+            lookups_not_found: count("not_found")?,
             lookups_expired: expired as u64,
-            sources,
         })
     }
 
-    /// Delete all online (cached) data. Offline packs are kept.
-    pub fn clear_online(&mut self) -> Result<ClearReport, Error> {
-        let tx = self.conn.transaction()?;
-        let report = ClearReport {
-            lookups: tx.query_row(
-                "SELECT COUNT(*) FROM lookups l JOIN sources s ON s.id = l.source_id WHERE s.kind = 'online'",
-                [],
-                |r| r.get::<_, i64>(0),
-            )? as u64,
-            entries: tx.query_row(
-                "SELECT COUNT(*) FROM entries e JOIN sources s ON s.id = e.source_id WHERE s.kind = 'online'",
-                [],
-                |r| r.get::<_, i64>(0),
-            )? as u64,
-        };
-        tx.execute("DELETE FROM sources WHERE kind = 'online'", [])?;
-        tx.commit()?;
+    /// Delete every cached row and reclaim the space.
+    pub fn clear(&mut self) -> Result<ClearReport, Error> {
+        let lookups = self.conn.execute("DELETE FROM rest_cache", [])? as u64;
         self.conn.execute_batch("VACUUM")?;
-        Ok(report)
-    }
-
-    /// Test/maintenance hook: register a source row directly.
-    pub fn ensure_source(&self, name: &str, kind: SourceKind) -> Result<i64, Error> {
-        ensure_source(&self.conn, name, kind)
+        Ok(ClearReport { lookups })
     }
 }
 
@@ -494,113 +283,19 @@ fn migrate(conn: &mut Connection) -> Result<(), Error> {
     Ok(())
 }
 
-fn ensure_source(conn: &Connection, name: &str, kind: SourceKind) -> Result<i64, Error> {
-    conn.execute(
-        "INSERT INTO sources (name, kind) VALUES (?1, ?2) ON CONFLICT (name) DO NOTHING",
-        params![name, kind.as_str()],
-    )?;
-    Ok(
-        conn.query_row("SELECT id FROM sources WHERE name = ?1", [name], |r| {
-            r.get(0)
-        })?,
-    )
-}
-
-/// Start a refresh: ensure the source row, drop its old rows for `query`.
-fn replace_start(
-    tx: &Transaction<'_>,
-    source: &str,
-    kind: SourceKind,
-    query: &str,
-) -> Result<i64, Error> {
-    let source_id = ensure_source(tx, source, kind)?;
-    tx.execute(
-        "DELETE FROM entries WHERE source_id = ?1 AND word = ?2",
-        params![source_id, query],
-    )?;
-    Ok(source_id)
-}
-
-fn mark(
-    tx: &Transaction<'_>,
-    source_id: i64,
-    query: &str,
-    found: bool,
-    now: i64,
-) -> Result<(), Error> {
-    tx.execute(
-        "INSERT INTO lookups (source_id, query, status, fetched_at) VALUES (?1, ?2, ?3, ?4)
-         ON CONFLICT (source_id, query) DO UPDATE SET status = excluded.status, fetched_at = excluded.fetched_at",
-        params![source_id, query, if found { "found" } else { "not_found" }, now],
-    )?;
-    Ok(())
-}
-
-fn insert_entry(
-    tx: &Transaction<'_>,
-    source_id: i64,
-    word: &str,
-    lang: Lang,
-    pos: &str,
-    pos_label: &str,
-    ord: usize,
-) -> Result<i64, Error> {
-    tx.prepare_cached(
-        "INSERT INTO entries (source_id, word, word_norm, lang, pos, pos_label, ord)
-         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
-    )?
-    .execute(params![
-        source_id,
-        word,
-        search_key(word),
-        lang.code(),
-        pos,
-        pos_label,
-        ord as i64
-    ])?;
-    Ok(tx.last_insert_rowid())
-}
-
-fn insert_sense(
-    tx: &Transaction<'_>,
-    entry_id: i64,
-    parent: Option<i64>,
-    ord: usize,
-    sense: &Sense,
-) -> Result<(), Error> {
-    let tags =
-        (!sense.tags.is_empty()).then(|| serde_json::to_string(&sense.tags).unwrap_or_default());
-    tx.prepare_cached(
-        "INSERT INTO senses (entry_id, parent_id, ord, gloss, tags) VALUES (?1, ?2, ?3, ?4, ?5)",
-    )?
-    .execute(params![entry_id, parent, ord as i64, sense.gloss, tags])?;
-    let sense_id = tx.last_insert_rowid();
-    {
-        let mut ex = tx.prepare_cached(
-            "INSERT INTO examples (sense_id, ord, text, translation) VALUES (?1, ?2, ?3, ?4)",
-        )?;
-        for (i, e) in sense.examples.iter().enumerate() {
-            ex.execute(params![sense_id, i as i64, e.text, e.translation])?;
-        }
-    }
-    for (i, sub) in sense.subsenses.iter().enumerate() {
-        insert_sense(tx, entry_id, Some(sense_id), i, sub)?;
-    }
-    Ok(())
-}
-
-fn parse_tags(json: &str) -> Vec<String> {
-    serde_json::from_str(json).unwrap_or_default()
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::model::Example;
 
-    fn entry(word: &str, lang: Lang) -> Entry {
+    fn code(c: &str) -> LangCode {
+        c.parse().unwrap()
+    }
+
+    fn entry(word: &str, lang: &str) -> Entry {
         Entry {
             word: word.into(),
-            lang,
+            lang: code(lang),
             pos: "noun".into(),
             pos_label: "Noun".into(),
             senses: vec![Sense {
@@ -637,17 +332,11 @@ mod tests {
     }
 
     #[test]
-    fn entries_round_trip() {
+    fn entries_round_trip_with_word_and_lang() {
         let mut c = Cache::open_in_memory().unwrap();
-        let e = entry("maison", Lang::Fr);
-        c.store_entries(
-            "wiktionary",
-            SourceKind::Online,
-            "maison",
-            std::slice::from_ref(&e),
-            100,
-        )
-        .unwrap();
+        let e = entry("maison", "fr");
+        c.store_found("wiktionary", "maison", std::slice::from_ref(&e), 100)
+            .unwrap();
         assert_eq!(c.entries("wiktionary", "maison").unwrap(), vec![e]);
         assert_eq!(
             c.status("wiktionary", "maison").unwrap(),
@@ -656,40 +345,38 @@ mod tests {
                 fetched_at: 100
             })
         );
+        assert!(c.entries("wiktionary", "absent").unwrap().is_empty());
+        assert_eq!(c.status("wiktionary", "absent").unwrap(), None);
     }
 
     #[test]
-    fn refresh_replaces_rows() {
+    fn refresh_replaces_row() {
         let mut c = Cache::open_in_memory().unwrap();
-        c.store_entries(
-            "wiktionary",
-            SourceKind::Online,
-            "maison",
-            &[entry("maison", Lang::Fr)],
-            1,
-        )
-        .unwrap();
-        c.store_entries(
-            "wiktionary",
-            SourceKind::Online,
-            "maison",
-            &[entry("maison", Lang::En)],
-            2,
-        )
-        .unwrap();
+        c.store_found("wiktionary", "maison", &[entry("maison", "fr")], 1)
+            .unwrap();
+        c.store_found("wiktionary", "maison", &[entry("maison", "en")], 2)
+            .unwrap();
         let got = c.entries("wiktionary", "maison").unwrap();
         assert_eq!(got.len(), 1);
-        assert_eq!(got[0].lang, Lang::En);
-        assert_eq!(c.stats(&Ttl::default(), 2).unwrap().senses, 2);
+        assert_eq!(got[0].lang, code("en"));
+        let stats = c.stats(&Ttl::default(), 2).unwrap();
+        assert_eq!(stats.lookups_found, 1);
+        assert_eq!(
+            c.status("wiktionary", "maison")
+                .unwrap()
+                .unwrap()
+                .fetched_at,
+            2
+        );
     }
 
     #[test]
     fn negative_cache_and_ttl() {
         let mut c = Cache::open_in_memory().unwrap();
-        c.store_not_found("wiktionary", SourceKind::Online, "zzqqxx", 1_000)
-            .unwrap();
+        c.store_not_found("wiktionary", "zzqqxx", 1_000).unwrap();
         let st = c.status("wiktionary", "zzqqxx").unwrap().unwrap();
         assert!(!st.found);
+        assert!(c.entries("wiktionary", "zzqqxx").unwrap().is_empty());
         let ttl = Ttl::default();
         assert!(ttl.is_fresh(&st, 1_000 + 3600));
         assert!(!ttl.is_fresh(&st, 1_000 + 2 * 24 * 3600));
@@ -698,100 +385,19 @@ mod tests {
             fetched_at: 1_000,
         };
         assert!(ttl.is_fresh(&found, 1_000 + 2 * 24 * 3600));
-        assert_eq!(
-            c.stats(&ttl, 1_000 + 2 * 24 * 3600)
-                .unwrap()
-                .lookups_expired,
-            1
-        );
+        let stats = c.stats(&ttl, 1_000 + 2 * 24 * 3600).unwrap();
+        assert_eq!((stats.lookups_not_found, stats.lookups_expired), (1, 1));
     }
 
     #[test]
-    fn translations_round_trip() {
+    fn clear_removes_everything() {
         let mut c = Cache::open_in_memory().unwrap();
-        let groups = vec![
-            TranslationGroup {
-                pos: "verb".into(),
-                pos_label: "Verb".into(),
-                sense: Some("to move quickly".into()),
-                translations: vec![
-                    Translation {
-                        lang: Lang::Fr,
-                        word: "courir".into(),
-                        alt: None,
-                        roman: None,
-                        gender: None,
-                    },
-                    Translation {
-                        lang: Lang::Ar,
-                        word: "رَكَضَ".into(),
-                        alt: None,
-                        roman: Some("rakaḍa".into()),
-                        gender: None,
-                    },
-                ],
-                see: vec![],
-            },
-            TranslationGroup {
-                pos: "noun".into(),
-                pos_label: "Noun".into(),
-                sense: Some("genre".into()),
-                translations: vec![Translation {
-                    lang: Lang::Fr,
-                    word: "maison".into(),
-                    alt: None,
-                    roman: None,
-                    gender: Some("f".into()),
-                }],
-                see: vec!["house music".into()],
-            },
-        ];
-        c.store_translations(
-            "wiktionary/translations",
-            SourceKind::Online,
-            "run",
-            &groups,
-            5,
-        )
-        .unwrap();
-        assert_eq!(
-            c.translations("wiktionary/translations", "run").unwrap(),
-            groups
-        );
-        // Stub entries don't leak into definition lookups of the other source.
-        assert!(c.entries("wiktionary", "run").unwrap().is_empty());
-    }
-
-    #[test]
-    fn clear_keeps_offline_sources() {
-        let mut c = Cache::open_in_memory().unwrap();
-        c.store_entries(
-            "wiktionary",
-            SourceKind::Online,
-            "maison",
-            &[entry("maison", Lang::Fr)],
-            1,
-        )
-        .unwrap();
-        c.store_entries(
-            "kaikki-fr",
-            SourceKind::Offline,
-            "maison",
-            &[entry("maison", Lang::Fr)],
-            1,
-        )
-        .unwrap();
-        let report = c.clear_online().unwrap();
-        assert_eq!(
-            report,
-            ClearReport {
-                lookups: 1,
-                entries: 1
-            }
-        );
+        c.store_found("wiktionary", "maison", &[entry("maison", "fr")], 1)
+            .unwrap();
+        c.store_not_found("wiktionary", "zzqqxx", 1).unwrap();
+        assert_eq!(c.clear().unwrap(), ClearReport { lookups: 2 });
         assert!(c.entries("wiktionary", "maison").unwrap().is_empty());
-        assert_eq!(c.entries("kaikki-fr", "maison").unwrap().len(), 1);
-        let stats = c.stats(&Ttl::default(), 1).unwrap();
-        assert_eq!((stats.senses, stats.examples), (2, 1));
+        assert_eq!(c.status("wiktionary", "zzqqxx").unwrap(), None);
+        assert_eq!(c.stats(&Ttl::default(), 1).unwrap().lookups_found, 0);
     }
 }

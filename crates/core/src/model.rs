@@ -11,84 +11,111 @@ use serde::{Deserialize, Serialize};
 /// Version of the JSON output contract. Bump on any breaking change.
 pub const JSON_SCHEMA_VERSION: u32 = 1;
 
-/// Languages qamus understands. Codes are Wiktionary's (ISO 639-1 here).
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
-#[serde(rename_all = "lowercase")]
-pub enum Lang {
-    En,
-    Fr,
-    Ar,
+/// Languages looked up when the caller does not choose: English and French.
+/// A named default, not a limit: any valid [`LangCode`] is accepted.
+pub const DEFAULT_LANGS: [&str; 2] = ["en", "fr"];
+
+/// [`DEFAULT_LANGS`] as codes.
+pub fn default_langs() -> Vec<LangCode> {
+    DEFAULT_LANGS
+        .iter()
+        .map(|c| c.parse().expect("DEFAULT_LANGS are valid codes"))
+        .collect()
 }
 
-impl Lang {
-    /// Every supported language, in display order.
-    pub const ALL: [Lang; 3] = [Lang::En, Lang::Fr, Lang::Ar];
+/// A validated, BCP-47-like language code: 2-3 lowercase ASCII letters,
+/// optionally followed by `-` and a 1-8 character lowercase alphanumeric
+/// subtag (`en`, `fr`, `ara`, `zh-hant`). Serializes as a plain string.
+///
+/// Parsing is forgiving about surrounding whitespace and case (`" FR "` is
+/// `fr`); the stored value is always canonical.
+#[derive(Debug, Clone, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub struct LangCode(String);
 
-    pub fn code(self) -> &'static str {
-        match self {
-            Lang::En => "en",
-            Lang::Fr => "fr",
-            Lang::Ar => "ar",
-        }
-    }
-
-    pub fn from_code(code: &str) -> Option<Lang> {
-        match code.trim().to_ascii_lowercase().as_str() {
-            "en" | "eng" | "english" => Some(Lang::En),
-            "fr" | "fra" | "fre" | "french" => Some(Lang::Fr),
-            "ar" | "ara" | "arabic" => Some(Lang::Ar),
-            _ => None,
-        }
-    }
-
-    /// English name of the language.
-    pub fn name(self) -> &'static str {
-        match self {
-            Lang::En => "English",
-            Lang::Fr => "French",
-            Lang::Ar => "Arabic",
-        }
-    }
-
-    /// The language's name for itself.
-    pub fn native_name(self) -> &'static str {
-        match self {
-            Lang::En => "English",
-            Lang::Fr => "Français",
-            Lang::Ar => "العربية",
-        }
-    }
-
-    pub fn is_rtl(self) -> bool {
-        matches!(self, Lang::Ar)
-    }
-}
-
-impl fmt::Display for Lang {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.write_str(self.code())
+impl LangCode {
+    pub fn as_str(&self) -> &str {
+        &self.0
     }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
-#[error("unsupported language '{0}' (supported: en, fr, ar)")]
-pub struct UnknownLang(pub String);
+#[error("invalid language code '{0}' (expected e.g. 'en', 'fr', 'ara' or 'zh-hant')")]
+pub struct InvalidLangCode(pub String);
 
-impl FromStr for Lang {
-    type Err = UnknownLang;
+impl FromStr for LangCode {
+    type Err = InvalidLangCode;
     fn from_str(s: &str) -> Result<Self, Self::Err> {
-        Lang::from_code(s).ok_or_else(|| UnknownLang(s.to_owned()))
+        let code = s.trim().to_ascii_lowercase();
+        let (primary, subtag) = match code.split_once('-') {
+            Some((p, t)) => (p, Some(t)),
+            None => (code.as_str(), None),
+        };
+        let primary_ok =
+            (2..=3).contains(&primary.len()) && primary.bytes().all(|b| b.is_ascii_lowercase());
+        let subtag_ok = subtag.is_none_or(|t| {
+            (1..=8).contains(&t.len())
+                && t.bytes()
+                    .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit())
+        });
+        if primary_ok && subtag_ok {
+            Ok(LangCode(code))
+        } else {
+            Err(InvalidLangCode(s.to_owned()))
+        }
     }
 }
 
+impl fmt::Display for LangCode {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(&self.0)
+    }
+}
+
+impl Serialize for LangCode {
+    fn serialize<S: serde::Serializer>(&self, s: S) -> Result<S::Ok, S::Error> {
+        s.serialize_str(&self.0)
+    }
+}
+
+impl<'de> Deserialize<'de> for LangCode {
+    fn deserialize<D: serde::Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
+        let s = String::deserialize(d)?;
+        s.parse().map_err(serde::de::Error::custom)
+    }
+}
+
+/// Built-in fallback names: `(code, English name, native name)`. Only used
+/// when no pack provides a `languages` table (step 2); packs take precedence.
+const BUILTIN_LANGS: &[(&str, &str, &str)] =
+    &[("en", "English", "English"), ("fr", "French", "Français")];
+
+fn builtin(code: &LangCode) -> Option<&'static (&'static str, &'static str, &'static str)> {
+    BUILTIN_LANGS.iter().find(|(c, _, _)| *c == code.as_str())
+}
+
+/// English name of a language, if the built-in table knows it.
+pub fn lang_name(code: &LangCode) -> Option<&'static str> {
+    builtin(code).map(|(_, name, _)| *name)
+}
+
+/// The language's name for itself, if the built-in table knows it.
+pub fn native_name(code: &LangCode) -> Option<&'static str> {
+    builtin(code).map(|(_, _, native)| *native)
+}
+
 /// One headword in one language with one part of speech.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+///
+/// `word` and `lang` are skipped when serializing: in `--json` output the
+/// enclosing result already carries the title and the language section, so
+/// repeating them per entry would only add noise. The REST cache therefore
+/// uses its own private serialization that keeps them.
+#[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct Entry {
-    /// Page title the entry came from (not serialized per entry: the result carries it).
+    /// Page title the entry came from.
     #[serde(skip_serializing)]
     pub word: String,
     #[serde(skip_serializing)]
-    pub lang: Lang,
+    pub lang: LangCode,
     /// Normalized part of speech: `noun`, `verb`, `proper_noun`, …
     pub pos: String,
     /// Upstream label, e.g. `Proper noun`.
@@ -117,49 +144,19 @@ pub struct Example {
     pub translation: Option<String>,
 }
 
-/// Translations of one sense of an English word.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-pub struct TranslationGroup {
-    pub pos: String,
-    pub pos_label: String,
-    /// Short gloss identifying the sense ("to move quickly on two feet").
-    pub sense: Option<String>,
-    pub translations: Vec<Translation>,
-    /// English words whose translation tables cover this sense instead.
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub see: Vec<String>,
-}
-
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-pub struct Translation {
-    pub lang: Lang,
-    pub word: String,
-    /// Display form if it differs from the lemma (e.g. `s'écouler` for `écouler`).
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub alt: Option<String>,
-    /// Romanization (Arabic transliteration).
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub roman: Option<String>,
-    /// Grammatical gender/number codes: `m`, `f`, `m-p`, …
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub gender: Option<String>,
-}
-
 /// How the query was turned into the title that matched.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum MatchKind {
     /// The query as typed.
     Exact,
-    /// Arabic tashkeel/tatweel removed.
-    DiacriticsStripped,
     /// Lowercased (Wiktionary titles are case-sensitive).
     Lowercased,
-    /// Arabic alef/ya/ta-marbuta folding (opt-in).
-    Folded,
+    /// Combining marks removed: `élève` → `eleve`.
+    DiacriticsStripped,
 }
 
-/// Provenance shared by lookup and translate results.
+/// Provenance of a lookup result.
 #[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct Provenance {
     /// Source id, e.g. `wiktionary`.
@@ -174,8 +171,9 @@ pub struct Provenance {
 
 #[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct LanguageSection {
-    pub code: Lang,
-    pub name: &'static str,
+    pub code: LangCode,
+    /// English name from the built-in table, or the code when unknown.
+    pub name: String,
     pub entries: Vec<Entry>,
 }
 
@@ -193,24 +191,6 @@ pub struct LookupResult {
     #[serde(flatten)]
     pub provenance: Provenance,
     pub languages: Vec<LanguageSection>,
-    /// Present only when translations were requested (`lookup -t`).
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub translations: Option<TranslateResult>,
-}
-
-/// Result of `qamus translate`. Also embedded in [`LookupResult`].
-#[derive(Debug, Clone, PartialEq, Serialize)]
-pub struct TranslateResult {
-    pub schema: u32,
-    pub found: bool,
-    pub query: String,
-    pub resolved: String,
-    #[serde(rename = "match")]
-    pub match_kind: MatchKind,
-    #[serde(flatten)]
-    pub provenance: Provenance,
-    pub targets: Vec<Lang>,
-    pub groups: Vec<TranslationGroup>,
 }
 
 /// Normalize an upstream part-of-speech label: `Proper noun` → `proper_noun`.
@@ -228,20 +208,50 @@ mod tests {
     use super::*;
 
     #[test]
-    fn lang_parsing() {
-        assert_eq!("FR".parse::<Lang>().unwrap(), Lang::Fr);
-        assert_eq!(" ar ".parse::<Lang>().unwrap(), Lang::Ar);
-        assert!("es".parse::<Lang>().is_err());
+    fn lang_code_parsing() {
+        assert_eq!("FR".parse::<LangCode>().unwrap().as_str(), "fr");
+        assert_eq!(" ara ".parse::<LangCode>().unwrap().as_str(), "ara");
+        assert_eq!("zh-hant".parse::<LangCode>().unwrap().as_str(), "zh-hant");
+        assert_eq!("pt-BR".parse::<LangCode>().unwrap().as_str(), "pt-br");
+        for bad in [
+            "",
+            "e",
+            "english",
+            "e1",
+            "en-",
+            "-en",
+            "en-hant-x",
+            "en_us",
+            "é",
+            "en-toolongsub",
+        ] {
+            assert!(bad.parse::<LangCode>().is_err(), "{bad:?}");
+        }
+    }
+
+    #[test]
+    fn lang_code_json_is_a_plain_string() {
+        let c: LangCode = "fr".parse().unwrap();
+        assert_eq!(serde_json::to_string(&c).unwrap(), "\"fr\"");
+        assert_eq!(
+            serde_json::from_str::<LangCode>("\"en\"").unwrap().as_str(),
+            "en"
+        );
+        assert!(serde_json::from_str::<LangCode>("\"EN!\"").is_err());
+    }
+
+    #[test]
+    fn builtin_names_are_a_fallback() {
+        let fr: LangCode = "fr".parse().unwrap();
+        assert_eq!(lang_name(&fr), Some("French"));
+        assert_eq!(native_name(&fr), Some("Français"));
+        assert_eq!(lang_name(&"de".parse().unwrap()), None);
+        assert_eq!(default_langs().len(), DEFAULT_LANGS.len());
     }
 
     #[test]
     fn pos_normalization() {
         assert_eq!(normalize_pos("Proper noun"), "proper_noun");
         assert_eq!(normalize_pos("Verb"), "verb");
-    }
-
-    #[test]
-    fn lang_serializes_as_code() {
-        assert_eq!(serde_json::to_string(&Lang::Ar).unwrap(), "\"ar\"");
     }
 }

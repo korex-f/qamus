@@ -1,16 +1,13 @@
 //! Dictionary data sources.
 //!
-//! A [`Source`] turns a page title into entries (definitions) and, optionally,
-//! translation groups. The online Wiktionary source and the future offline
-//! Kaikki source both implement it, so the [`Dictionary`](crate::Dictionary)
-//! facade treats them interchangeably.
+//! A [`Source`] turns a page title into definition entries. Today that is the
+//! online Wiktionary REST API (the fallback when no pack has the word).
 
-pub mod wikitext;
 pub mod wiktionary;
 
 use std::time::Duration;
 
-use crate::model::{Entry, TranslationGroup};
+use crate::model::Entry;
 
 pub use wiktionary::WiktionarySource;
 
@@ -60,22 +57,18 @@ impl SourceError {
 }
 
 pub trait Source: Send + Sync {
-    /// Stable identifier, also the cache's `sources.name`: `wiktionary`, `kaikki-fr`, …
+    /// Stable identifier, also the cache's `rest_cache.source`: `wiktionary`, `kaikki-fr`, …
     fn id(&self) -> &'static str;
+
+    /// Key under which this source's results are cached. Defaults to
+    /// [`Source::id`]; override when the same id can yield different data
+    /// (for example when the set of languages read varies).
+    fn cache_key(&self) -> String {
+        self.id().to_owned()
+    }
 
     fn kind(&self) -> SourceKind;
 
     /// Definitions for an exact page title. `Ok(None)` means "no such page".
     fn lookup(&self, title: &str) -> Result<Option<Vec<Entry>>, SourceError>;
-
-    /// Translation tables for an exact English page title.
-    /// `Ok(None)`: no such page, or the source has no translations.
-    fn translations(&self, _title: &str) -> Result<Option<Vec<TranslationGroup>>, SourceError> {
-        Ok(None)
-    }
-
-    /// Whether [`Source::translations`] is implemented.
-    fn has_translations(&self) -> bool {
-        false
-    }
 }

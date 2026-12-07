@@ -3,29 +3,17 @@
 use crate::Error;
 use crate::cache::{Cache, Ttl, now_unix};
 use crate::model::{
-    Entry, JSON_SCHEMA_VERSION, Lang, LanguageSection, LookupResult, MatchKind, Provenance,
-    TranslateResult, TranslationGroup,
+    Entry, JSON_SCHEMA_VERSION, LangCode, LanguageSection, LookupResult, MatchKind, Provenance,
+    lang_name,
 };
-use crate::normalize::{clean_query, fold_variants, strip_arabic_marks};
+use crate::normalize::{clean_query, strip_diacritics};
 use crate::source::{Source, SourceError, SourceKind};
 
 #[derive(Debug, Clone, Default)]
 pub struct LookupOptions {
-    /// Languages to return; empty = all supported.
-    pub langs: Vec<Lang>,
-    /// Also try Arabic letter-variant spellings (alef forms, ى/ي, ة/ه).
-    pub fold: bool,
+    /// Languages to return, in output order; empty = every language found.
+    pub langs: Vec<LangCode>,
     /// Bypass fresh cache entries and refetch.
-    pub refresh: bool,
-    /// Also fetch English→target translations for the resolved word.
-    pub translations: Option<Vec<Lang>>,
-}
-
-#[derive(Debug, Clone, Default)]
-pub struct TranslateOptions {
-    /// Target languages; empty = every supported language except English.
-    pub targets: Vec<Lang>,
-    pub fold: bool,
     pub refresh: bool,
 }
 
@@ -36,11 +24,12 @@ pub struct Dictionary {
     clock: fn() -> i64,
 }
 
-/// Title variants to try, most specific first, without duplicates.
-pub fn candidates(query: &str, fold: bool) -> Vec<(String, MatchKind)> {
+/// Title variants to try, most specific first, without duplicates:
+/// exact, lowercased, then lowercased with diacritics stripped.
+pub fn candidates(query: &str) -> Vec<(String, MatchKind)> {
     let exact = clean_query(query);
-    let stripped = strip_arabic_marks(&exact);
-    let lower = stripped.to_lowercase();
+    let lower = exact.to_lowercase();
+    let stripped = strip_diacritics(&lower);
     let mut out: Vec<(String, MatchKind)> = Vec::new();
     let mut push = |s: String, k: MatchKind| {
         if !s.is_empty() && !out.iter().any(|(t, _)| *t == s) {
@@ -48,13 +37,8 @@ pub fn candidates(query: &str, fold: bool) -> Vec<(String, MatchKind)> {
         }
     };
     push(exact, MatchKind::Exact);
-    push(stripped.clone(), MatchKind::DiacriticsStripped);
     push(lower, MatchKind::Lowercased);
-    if fold {
-        for v in fold_variants(&stripped) {
-            push(v, MatchKind::Folded);
-        }
-    }
+    push(stripped, MatchKind::DiacriticsStripped);
     out
 }
 
@@ -98,34 +82,25 @@ impl Dictionary {
         &self.ttl
     }
 
-    /// Look up definitions. `Ok(None)`: no entry in the requested languages.
+    /// Look up definitions through the online sources (the REST fallback
+    /// path). `Ok(None)`: no entry in the requested languages.
     pub fn lookup(
         &mut self,
         query: &str,
         opts: &LookupOptions,
     ) -> Result<Option<LookupResult>, Error> {
-        let langs = if opts.langs.is_empty() {
-            Lang::ALL.to_vec()
-        } else {
-            opts.langs.clone()
-        };
         let now = (self.clock)();
         let mut last_err: Option<SourceError> = None;
 
-        for (title, match_kind) in candidates(query, opts.fold) {
+        for (title, match_kind) in candidates(query) {
             for source in &self.sources {
-                let dataset = source.id().to_owned();
                 let hit = fetch(
                     &mut self.cache,
                     &self.ttl,
                     source.as_ref(),
-                    &dataset,
                     &title,
                     opts.refresh,
                     now,
-                    |c, d, t| c.entries(d, t),
-                    |s, t| s.lookup(t),
-                    |c, d, k, t, data, now| c.store_entries(d, k, t, data, now),
                 );
                 let hit = match hit {
                     Ok(Some(h)) => h,
@@ -136,86 +111,11 @@ impl Dictionary {
                     }
                     Err(e) => return Err(e),
                 };
-                let languages = sections(hit.data, &langs);
+                let languages = sections(hit.data, &opts.langs);
                 if languages.is_empty() {
                     continue;
                 }
-                let mut result = LookupResult {
-                    schema: JSON_SCHEMA_VERSION,
-                    found: true,
-                    query: query.to_owned(),
-                    resolved: title.clone(),
-                    match_kind,
-                    provenance: Provenance {
-                        source: source.id().to_owned(),
-                        cached: hit.cached,
-                        stale: hit.stale,
-                        fetched_at: hit.fetched_at,
-                    },
-                    languages,
-                    translations: None,
-                };
-                if let Some(targets) = &opts.translations {
-                    let topts = TranslateOptions {
-                        targets: targets.clone(),
-                        fold: false,
-                        refresh: opts.refresh,
-                    };
-                    // Definitions succeeded; a translation failure shouldn't hide them.
-                    result.translations = self.translate(&title, &topts).ok().flatten();
-                }
-                return Ok(Some(result));
-            }
-        }
-        match last_err {
-            Some(e) => Err(e.into()),
-            None => Ok(None),
-        }
-    }
-
-    /// English → target-language equivalents. `Ok(None)`: none found.
-    pub fn translate(
-        &mut self,
-        query: &str,
-        opts: &TranslateOptions,
-    ) -> Result<Option<TranslateResult>, Error> {
-        let targets: Vec<Lang> = if opts.targets.is_empty() {
-            Lang::ALL.into_iter().filter(|l| *l != Lang::En).collect()
-        } else {
-            opts.targets.clone()
-        };
-        let now = (self.clock)();
-        let mut last_err: Option<SourceError> = None;
-
-        for (title, match_kind) in candidates(query, opts.fold) {
-            for source in self.sources.iter().filter(|s| s.has_translations()) {
-                let dataset = format!("{}/translations", source.id());
-                let hit = fetch(
-                    &mut self.cache,
-                    &self.ttl,
-                    source.as_ref(),
-                    &dataset,
-                    &title,
-                    opts.refresh,
-                    now,
-                    |c, d, t| c.translations(d, t),
-                    |s, t| s.translations(t),
-                    |c, d, k, t, data, now| c.store_translations(d, k, t, data, now),
-                );
-                let hit = match hit {
-                    Ok(Some(h)) => h,
-                    Ok(None) => continue,
-                    Err(Error::Source(e)) => {
-                        last_err = Some(e);
-                        continue;
-                    }
-                    Err(e) => return Err(e),
-                };
-                let groups = filter_groups(hit.data, &targets);
-                if !groups.iter().any(|g| !g.translations.is_empty()) {
-                    continue;
-                }
-                return Ok(Some(TranslateResult {
+                return Ok(Some(LookupResult {
                     schema: JSON_SCHEMA_VERSION,
                     found: true,
                     query: query.to_owned(),
@@ -227,8 +127,7 @@ impl Dictionary {
                         stale: hit.stale,
                         fetched_at: hit.fetched_at,
                     },
-                    targets,
-                    groups,
+                    languages,
                 }));
             }
         }
@@ -240,22 +139,17 @@ impl Dictionary {
 }
 
 /// Cache-first fetch of one title from one source. `Ok(None)` = not found.
-#[allow(clippy::too_many_arguments)]
-fn fetch<T>(
+fn fetch(
     cache: &mut Cache,
     ttl: &Ttl,
     source: &dyn Source,
-    dataset: &str,
     title: &str,
     refresh: bool,
     now: i64,
-    read: impl Fn(&Cache, &str, &str) -> Result<T, Error>,
-    get: impl Fn(&dyn Source, &str) -> Result<Option<T>, SourceError>,
-    store: impl Fn(&mut Cache, &str, SourceKind, &str, &T, i64) -> Result<(), Error>,
-) -> Result<Option<Hit<T>>, Error> {
+) -> Result<Option<Hit<Vec<Entry>>>, Error> {
     if source.kind() == SourceKind::Offline {
         // Offline data is authoritative and local: no TTL bookkeeping.
-        return Ok(get(source, title)?.map(|data| Hit {
+        return Ok(source.lookup(title)?.map(|data| Hit {
             data,
             cached: true,
             stale: false,
@@ -263,14 +157,16 @@ fn fetch<T>(
         }));
     }
 
-    let status = cache.status(dataset, title)?;
+    let id = source.cache_key();
+    let id = id.as_str();
+    let status = cache.status(id, title)?;
     if let Some(st) = status
         && !refresh
         && ttl.is_fresh(&st, now)
     {
         return Ok(if st.found {
             Some(Hit {
-                data: read(cache, dataset, title)?,
+                data: cache.entries(id, title)?,
                 cached: true,
                 stale: false,
                 fetched_at: st.fetched_at,
@@ -280,9 +176,9 @@ fn fetch<T>(
         });
     }
 
-    match get(source, title) {
+    match source.lookup(title) {
         Ok(Some(data)) => {
-            store(cache, dataset, source.kind(), title, &data, now)?;
+            cache.store_found(id, title, &data, now)?;
             Ok(Some(Hit {
                 data,
                 cached: false,
@@ -291,13 +187,13 @@ fn fetch<T>(
             }))
         }
         Ok(None) => {
-            cache.store_not_found(dataset, source.kind(), title, now)?;
+            cache.store_not_found(id, title, now)?;
             Ok(None)
         }
         Err(e) if e.is_transient() => match status {
             // Unreachable: serve whatever we had, flagged stale.
             Some(st) if st.found => Ok(Some(Hit {
-                data: read(cache, dataset, title)?,
+                data: cache.entries(id, title)?,
                 cached: true,
                 stale: true,
                 fetched_at: st.fetched_at,
@@ -309,27 +205,32 @@ fn fetch<T>(
     }
 }
 
-fn sections(entries: Vec<Entry>, langs: &[Lang]) -> Vec<LanguageSection> {
-    let mut out = Vec::new();
-    for lang in Lang::ALL.into_iter().filter(|l| langs.contains(l)) {
-        let entries: Vec<Entry> = entries.iter().filter(|e| e.lang == lang).cloned().collect();
-        if !entries.is_empty() {
-            out.push(LanguageSection {
-                code: lang,
-                name: lang.name(),
-                entries,
-            });
+/// Group entries by language. With `langs` given: those languages, in that
+/// order. Empty: every language present, in order of first appearance.
+fn sections(entries: Vec<Entry>, langs: &[LangCode]) -> Vec<LanguageSection> {
+    let mut order: Vec<LangCode> = Vec::new();
+    if langs.is_empty() {
+        for e in &entries {
+            if !order.contains(&e.lang) {
+                order.push(e.lang.clone());
+            }
+        }
+    } else {
+        for l in langs {
+            if !order.contains(l) {
+                order.push(l.clone());
+            }
         }
     }
-    out
-}
-
-fn filter_groups(groups: Vec<TranslationGroup>, targets: &[Lang]) -> Vec<TranslationGroup> {
-    groups
+    order
         .into_iter()
-        .filter_map(|mut g| {
-            g.translations.retain(|t| targets.contains(&t.lang));
-            (!g.translations.is_empty() || !g.see.is_empty()).then_some(g)
+        .filter_map(|code| {
+            let entries: Vec<Entry> = entries.iter().filter(|e| e.lang == code).cloned().collect();
+            (!entries.is_empty()).then(|| LanguageSection {
+                name: lang_name(&code).unwrap_or(code.as_str()).to_owned(),
+                code,
+                entries,
+            })
         })
         .collect()
 }
@@ -340,13 +241,12 @@ mod tests {
     use std::sync::Mutex;
 
     use super::*;
-    use crate::model::{Sense, Translation};
+    use crate::model::Sense;
 
     /// Scriptable source: title → entries; records calls; can be "offline".
     #[derive(Default)]
     struct Mock {
         pages: HashMap<String, Vec<Entry>>,
-        translations: HashMap<String, Vec<TranslationGroup>>,
         offline: bool,
         calls: Mutex<Vec<String>>,
     }
@@ -368,24 +268,16 @@ mod tests {
             }
             Ok(self.pages.get(title).cloned())
         }
-        fn translations(&self, title: &str) -> Result<Option<Vec<TranslationGroup>>, SourceError> {
-            if self.offline {
-                return Err(SourceError::Offline {
-                    host: "mock".into(),
-                    reason: "test".into(),
-                });
-            }
-            Ok(self.translations.get(title).cloned())
-        }
-        fn has_translations(&self) -> bool {
-            true
-        }
     }
 
-    fn entry(word: &str, lang: Lang, gloss: &str) -> Entry {
+    fn code(c: &str) -> LangCode {
+        c.parse().unwrap()
+    }
+
+    fn entry(word: &str, lang: &str, gloss: &str) -> Entry {
         Entry {
             word: word.into(),
-            lang,
+            lang: code(lang),
             pos: "noun".into(),
             pos_label: "Noun".into(),
             senses: vec![Sense {
@@ -402,44 +294,44 @@ mod tests {
 
     #[test]
     fn candidates_order_and_dedup() {
-        let c = candidates("كِتَاب", false);
         assert_eq!(
-            c,
+            candidates("Élève"),
             vec![
-                ("كِتَاب".into(), MatchKind::Exact),
-                ("كتاب".into(), MatchKind::DiacriticsStripped)
+                ("Élève".into(), MatchKind::Exact),
+                ("élève".into(), MatchKind::Lowercased),
+                ("eleve".into(), MatchKind::DiacriticsStripped),
             ]
         );
         assert_eq!(
-            candidates("Maison", false)[1],
-            ("maison".into(), MatchKind::Lowercased)
+            candidates("Maison"),
+            vec![
+                ("Maison".into(), MatchKind::Exact),
+                ("maison".into(), MatchKind::Lowercased)
+            ]
         );
-        assert_eq!(candidates("run", false).len(), 1);
-        assert_eq!(
-            candidates("مدرسة", true)[1],
-            ("مدرسه".into(), MatchKind::Folded)
-        );
-        assert_eq!(candidates("مدرسة", false).len(), 1);
+        assert_eq!(candidates("run").len(), 1);
+        assert_eq!(candidates("  ice   cream ")[0].0, "ice cream");
     }
 
     #[test]
-    fn diacritized_query_falls_back_to_stripped_title() {
+    fn accented_query_falls_back_to_stripped_title() {
         let mut m = Mock::default();
         m.pages
-            .insert("كتاب".into(), vec![entry("كتاب", Lang::Ar, "book")]);
+            .insert("eleve".into(), vec![entry("eleve", "fr", "pupil")]);
         let mut d = dict(m);
         let r = d
-            .lookup("كِتَاب", &LookupOptions::default())
+            .lookup("Élève", &LookupOptions::default())
             .unwrap()
             .unwrap();
-        assert_eq!(r.resolved, "كتاب");
+        assert_eq!(r.resolved, "eleve");
         assert_eq!(r.match_kind, MatchKind::DiacriticsStripped);
         assert!(!r.provenance.cached);
-        assert_eq!(r.languages[0].code, Lang::Ar);
+        assert_eq!(r.languages[0].code, code("fr"));
+        assert_eq!(r.languages[0].name, "French");
 
-        // Second time: both the negative (diacritized) and positive results are cached.
+        // Second time: both the negative and positive results are cached.
         let r = d
-            .lookup("كِتَاب", &LookupOptions::default())
+            .lookup("Élève", &LookupOptions::default())
             .unwrap()
             .unwrap();
         assert!(r.provenance.cached);
@@ -449,10 +341,10 @@ mod tests {
     fn filters_languages_and_reports_missing() {
         let mut m = Mock::default();
         m.pages
-            .insert("maison".into(), vec![entry("maison", Lang::Fr, "house")]);
+            .insert("maison".into(), vec![entry("maison", "fr", "house")]);
         let mut d = dict(m);
         let opts = LookupOptions {
-            langs: vec![Lang::En],
+            langs: vec![code("en")],
             ..Default::default()
         };
         assert!(d.lookup("maison", &opts).unwrap().is_none());
@@ -464,10 +356,26 @@ mod tests {
     }
 
     #[test]
+    fn sections_follow_requested_order_and_name_unknown_codes() {
+        let entries = vec![
+            entry("x", "fr", "a"),
+            entry("x", "de", "b"),
+            entry("x", "en", "c"),
+        ];
+        let s = sections(entries.clone(), &[code("en"), code("fr")]);
+        let codes: Vec<&str> = s.iter().map(|l| l.code.as_str()).collect();
+        assert_eq!(codes, ["en", "fr"]);
+        let s = sections(entries, &[]);
+        let codes: Vec<&str> = s.iter().map(|l| l.code.as_str()).collect();
+        assert_eq!(codes, ["fr", "de", "en"]);
+        assert_eq!(s[1].name, "de");
+    }
+
+    #[test]
     fn offline_serves_stale_cache_or_errors() {
         let mut m = Mock::default();
         m.pages
-            .insert("maison".into(), vec![entry("maison", Lang::Fr, "house")]);
+            .insert("maison".into(), vec![entry("maison", "fr", "house")]);
         let mut d = dict(m);
         d.lookup("maison", &LookupOptions::default())
             .unwrap()
@@ -490,51 +398,5 @@ mod tests {
 
         let err = d.lookup("courir", &LookupOptions::default()).unwrap_err();
         assert!(matches!(err, Error::Source(SourceError::Offline { .. })));
-    }
-
-    #[test]
-    fn translate_filters_targets() {
-        let mut m = Mock::default();
-        let t = |lang, word: &str| Translation {
-            lang,
-            word: word.into(),
-            alt: None,
-            roman: None,
-            gender: None,
-        };
-        m.translations.insert(
-            "run".into(),
-            vec![TranslationGroup {
-                pos: "verb".into(),
-                pos_label: "Verb".into(),
-                sense: Some("to move quickly".into()),
-                translations: vec![t(Lang::Fr, "courir"), t(Lang::Ar, "رَكَضَ")],
-                see: vec![],
-            }],
-        );
-        let mut d = dict(m);
-        let r = d
-            .translate(
-                "run",
-                &TranslateOptions {
-                    targets: vec![Lang::Fr],
-                    ..Default::default()
-                },
-            )
-            .unwrap()
-            .unwrap();
-        assert_eq!(r.groups[0].translations, vec![t(Lang::Fr, "courir")]);
-        let all = d
-            .translate("run", &TranslateOptions::default())
-            .unwrap()
-            .unwrap();
-        assert!(all.provenance.cached);
-        assert_eq!(all.targets, vec![Lang::Fr, Lang::Ar]);
-        assert_eq!(all.groups[0].translations.len(), 2);
-        assert!(
-            d.translate("zzqqxx", &TranslateOptions::default())
-                .unwrap()
-                .is_none()
-        );
     }
 }

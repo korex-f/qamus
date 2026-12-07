@@ -10,18 +10,17 @@ use std::process::ExitCode;
 use anyhow::Context;
 use clap::{Args, CommandFactory, Parser, Subcommand, ValueEnum};
 use qamus_core::{
-    Cache, Dictionary, Error, JSON_SCHEMA_VERSION, Lang, LookupOptions, SourceError,
-    TranslateOptions, WiktionarySource,
+    Cache, Dictionary, Error, JSON_SCHEMA_VERSION, LangCode, LookupOptions, SourceError,
+    WiktionarySource, default_langs,
 };
 
 use render::Renderer;
 
 const EXAMPLES: &str = "\
 Examples:
-  qamus maison                  look up a word in every language
-  qamus كِتَاب                     diacritics are ignored when needed
-  qamus lookup run -l en -t     English only, with French/Arabic equivalents
-  qamus translate house --to fr English → French
+  qamus maison                  look up a word
+  qamus élève                   accents are optional: 'eleve' also works
+  qamus lookup run -l en        English entries only
   qamus lookup maison --json    stable JSON for scripts (schema 1)
 
 Exit status: 0 found, 1 not found, 2 error.";
@@ -30,7 +29,7 @@ Exit status: 0 found, 1 not found, 2 error.";
 #[command(
     name = "qamus",
     version,
-    about = "English · French · Arabic dictionary for the terminal (data: Wiktionary)",
+    about = "English–French dictionary for the terminal (data: Wiktionary)",
     after_help = EXAMPLES
 )]
 struct Cli {
@@ -46,10 +45,6 @@ struct GlobalArgs {
     /// When to use colors.
     #[arg(long, value_enum, default_value_t = ColorWhen::Auto, global = true)]
     color: ColorWhen,
-
-    /// Don't wrap Arabic text in Unicode bidi isolates (for terminals that draw them as boxes).
-    #[arg(long, global = true)]
-    no_bidi: bool,
 }
 
 #[derive(Clone, Copy, ValueEnum)]
@@ -63,9 +58,6 @@ enum ColorWhen {
 enum Command {
     /// Look up definitions of a word.
     Lookup(LookupArgs),
-    /// English word → French/Arabic equivalents.
-    #[command(visible_alias = "tr")]
-    Translate(TranslateArgs),
     /// Inspect or clear the local cache.
     Cache {
         #[command(subcommand)]
@@ -79,51 +71,19 @@ struct LookupArgs {
     #[arg(value_name = "WORD")]
     words: Vec<String>,
 
-    /// Languages to show, comma-separated.
+    /// Languages to show, comma-separated language codes.
     #[arg(
         short,
         long = "lang",
         value_name = "LANGS",
         value_delimiter = ',',
-        default_value = "en,fr,ar"
+        default_values_t = default_langs()
     )]
-    langs: Vec<Lang>,
-
-    /// Also show French/Arabic equivalents of the English word.
-    #[arg(short = 't', long)]
-    translations: bool,
-
-    /// Target languages for --translations.
-    #[arg(
-        long,
-        value_name = "LANGS",
-        value_delimiter = ',',
-        default_value = "fr,ar"
-    )]
-    to: Vec<Lang>,
+    langs: Vec<LangCode>,
 
     /// Examples per sense in pretty output (JSON always has all).
     #[arg(short, long, value_name = "N", default_value_t = 2)]
     examples: usize,
-
-    #[command(flatten)]
-    common: CommonArgs,
-}
-
-#[derive(Args)]
-struct TranslateArgs {
-    /// English word or phrase.
-    #[arg(value_name = "WORD", required = true)]
-    words: Vec<String>,
-
-    /// Target languages, comma-separated.
-    #[arg(
-        long,
-        value_name = "LANGS",
-        value_delimiter = ',',
-        default_value = "fr,ar"
-    )]
-    to: Vec<Lang>,
 
     #[command(flatten)]
     common: CommonArgs,
@@ -134,10 +94,6 @@ struct CommonArgs {
     /// Print the stable JSON contract instead of formatted text.
     #[arg(long)]
     json: bool,
-
-    /// Also fold Arabic letter variants (أ/إ/آ→ا, ى→ي, ة→ه) when searching.
-    #[arg(long)]
-    fold: bool,
 
     /// Ignore the cache and refetch.
     #[arg(long)]
@@ -151,7 +107,7 @@ enum CacheAction {
         #[arg(long)]
         json: bool,
     },
-    /// Delete all cached online data (installed offline data is kept).
+    /// Delete all cached online data (installed packs are kept).
     Clear,
 }
 
@@ -182,7 +138,7 @@ fn normalize_args(mut args: Vec<OsString>, subcommands: &[String]) -> Vec<OsStri
         let a = args[i].to_string_lossy();
         if a == "--color" {
             i += 2;
-        } else if a == "--no-bidi" || a.starts_with("--color=") {
+        } else if a.starts_with("--color=") {
             i += 1;
         } else {
             let known = matches!(&*a, "-h" | "--help" | "-V" | "--version")
@@ -207,13 +163,10 @@ fn main() -> ExitCode {
         ColorWhen::Always => anstream::ColorChoice::Always.write_global(),
         ColorWhen::Never => anstream::ColorChoice::Never.write_global(),
     }
-    let renderer = Renderer {
-        bidi: !cli.global.no_bidi,
-    };
+    let renderer = Renderer;
 
     let (json, result) = match cli.command {
         Some(Command::Lookup(args)) => (args.common.json, lookup(args, &renderer)),
-        Some(Command::Translate(args)) => (args.common.json, translate(args, &renderer)),
         Some(Command::Cache { action }) => (false, cache(action, &renderer)),
         None => {
             let _ = Cli::command().print_help();
@@ -243,11 +196,11 @@ fn is_broken_pipe(err: &anyhow::Error) -> bool {
     })
 }
 
-fn open_dictionary() -> anyhow::Result<Dictionary> {
+fn open_dictionary(langs: &[LangCode]) -> anyhow::Result<Dictionary> {
     let cache = Cache::open_default().context("opening the cache")?;
     Ok(Dictionary::new(
         cache,
-        vec![Box::new(WiktionarySource::new())],
+        vec![Box::new(WiktionarySource::new(langs.to_vec()))],
     ))
 }
 
@@ -255,11 +208,9 @@ fn lookup(args: LookupArgs, r: &Renderer) -> anyhow::Result<u8> {
     let query = args.words.join(" ");
     let opts = LookupOptions {
         langs: args.langs.clone(),
-        fold: args.common.fold,
         refresh: args.common.refresh,
-        translations: args.translations.then(|| args.to.clone()),
     };
-    let mut dict = open_dictionary()?;
+    let mut dict = open_dictionary(&args.langs)?;
     let result = dict.lookup(&query, &opts)?;
     let mut out = anstream::stdout().lock();
     match result {
@@ -276,47 +227,7 @@ fn lookup(args: LookupArgs, r: &Renderer) -> anyhow::Result<u8> {
             Ok(NOT_FOUND)
         }
         None => {
-            let langs: Vec<&str> = args.langs.iter().map(|l| l.name()).collect();
-            writeln!(
-                anstream::stderr(),
-                "{}",
-                r.not_found(&query, &langs.join(", "), args.common.fold)
-            )?;
-            Ok(NOT_FOUND)
-        }
-    }
-}
-
-fn translate(args: TranslateArgs, r: &Renderer) -> anyhow::Result<u8> {
-    let query = args.words.join(" ");
-    let opts = TranslateOptions {
-        targets: args.to.clone(),
-        fold: args.common.fold,
-        refresh: args.common.refresh,
-    };
-    let mut dict = open_dictionary()?;
-    let result = dict.translate(&query, &opts)?;
-    let mut out = anstream::stdout().lock();
-    match result {
-        Some(res) if args.common.json => {
-            writeln!(out, "{}", serde_json::to_string_pretty(&res)?)?;
-            Ok(FOUND)
-        }
-        Some(res) => {
-            write!(out, "{}", r.translate(&res))?;
-            Ok(FOUND)
-        }
-        None if args.common.json => {
-            writeln!(out, "{}", not_found_json(&query))?;
-            Ok(NOT_FOUND)
-        }
-        None => {
-            let langs: Vec<&str> = args.to.iter().map(|l| l.name()).collect();
-            writeln!(
-                anstream::stderr(),
-                "{}",
-                r.no_translations(&query, &langs.join(", "))
-            )?;
+            writeln!(anstream::stderr(), "{}", r.not_found(&query, &args.langs))?;
             Ok(NOT_FOUND)
         }
     }
@@ -335,12 +246,8 @@ fn cache(action: CacheAction, r: &Renderer) -> anyhow::Result<u8> {
             }
         }
         CacheAction::Clear => {
-            let report = cache.clear_online()?;
-            writeln!(
-                out,
-                "Cleared {} cached lookups ({} entries). Offline data, if any, was kept.",
-                report.lookups, report.entries
-            )?;
+            let report = cache.clear()?;
+            writeln!(out, "Cleared {} cached lookups.", report.lookups)?;
         }
     }
     Ok(FOUND)
@@ -373,9 +280,7 @@ mod tests {
     use super::*;
 
     fn run(args: &[&str]) -> Vec<String> {
-        let subs: Vec<String> = ["help", "lookup", "translate", "tr", "cache"]
-            .map(String::from)
-            .into();
+        let subs: Vec<String> = ["help", "lookup", "cache"].map(String::from).into();
         normalize_args(args.iter().map(OsString::from).collect(), &subs)
             .into_iter()
             .map(|a| a.to_string_lossy().into_owned())
@@ -385,12 +290,12 @@ mod tests {
     #[test]
     fn global_flag_before_subcommand() {
         assert_eq!(
-            run(&["--color", "never", "tr", "run"]),
-            ["--color", "never", "tr", "run"]
+            run(&["--color", "never", "cache", "stats"]),
+            ["--color", "never", "cache", "stats"]
         );
         assert_eq!(
-            run(&["--no-bidi", "cache", "stats"]),
-            ["--no-bidi", "cache", "stats"]
+            run(&["--color=always", "cache", "clear"]),
+            ["--color=always", "cache", "clear"]
         );
     }
 
@@ -402,7 +307,10 @@ mod tests {
             run(&["--color=never", "maison", "-l", "fr"]),
             ["--color=never", "lookup", "maison", "-l", "fr"]
         );
-        assert_eq!(run(&["--no-bidi", "كتاب"]), ["--no-bidi", "lookup", "كتاب"]);
+        assert_eq!(
+            run(&["--color", "never", "élève"]),
+            ["--color", "never", "lookup", "élève"]
+        );
     }
 
     #[test]

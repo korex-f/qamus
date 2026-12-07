@@ -11,9 +11,15 @@ pub fn cache_dir() -> Option<PathBuf> {
     xdg_dir("XDG_CACHE_HOME", ".cache").map(|d| d.join(APP))
 }
 
+/// `$XDG_DATA_HOME/qamus`, falling back to `~/.local/share/qamus`.
+/// Packs live under it. Per the spec, a relative `XDG_DATA_HOME` is ignored.
+pub fn data_dir() -> Option<PathBuf> {
+    xdg_dir("XDG_DATA_HOME", ".local/share").map(|d| d.join(APP))
+}
+
 /// Default cache database location.
 pub fn cache_db() -> Option<PathBuf> {
-    cache_dir().map(|d| d.join("qamus.sqlite3"))
+    cache_dir().map(|d| d.join("cache.sqlite3"))
 }
 
 fn xdg_dir(var: &str, home_fallback: &str) -> Option<PathBuf> {

@@ -4,10 +4,9 @@
 use std::fmt::Write;
 
 use anstyle::{AnsiColor, Style};
-use qamus_core::bidi::isolate_rtl;
 use qamus_core::cache::now_unix;
 use qamus_core::{
-    Lang, LookupResult, MatchKind, Provenance, Sense, Stats, TranslateResult, Translation,
+    LangCode, LookupResult, MatchKind, Provenance, Sense, Stats, lang_name, native_name,
 };
 
 const HEADWORD: Style = Style::new().bold().underline();
@@ -26,44 +25,24 @@ const ERR: Style = Style::new()
     .fg_color(Some(anstyle::Color::Ansi(AnsiColor::Red)));
 const WORD: Style = Style::new().bold();
 
-pub struct Renderer {
-    /// Wrap Arabic runs in FSI/PDI isolates.
-    pub bidi: bool,
-}
+pub struct Renderer;
 
 impl Renderer {
-    fn t(&self, s: &str) -> String {
-        if self.bidi {
-            isolate_rtl(s)
-        } else {
-            s.to_owned()
-        }
-    }
-
     pub fn lookup(&self, res: &LookupResult, max_examples: usize) -> String {
         let mut o = String::new();
-        let _ = writeln!(o, "{HEADWORD}{}{HEADWORD:#}", self.t(&res.resolved));
+        let _ = writeln!(o, "{HEADWORD}{}{HEADWORD:#}", res.resolved);
         if let Some(note) = match_note(res.match_kind, &res.query) {
-            let _ = writeln!(o, "{NOTE}{}{NOTE:#}", self.t(&note));
+            let _ = writeln!(o, "{NOTE}{}{NOTE:#}", note);
         }
         for section in &res.languages {
             let _ = writeln!(o);
-            let _ = writeln!(o, "{LANG}{}{LANG:#}", lang_header(section.code));
+            let _ = writeln!(o, "{LANG}{}{LANG:#}", lang_header(&section.code));
             for entry in &section.entries {
                 let _ = writeln!(o, "  {POS}{}{POS:#}", entry.pos_label.to_lowercase());
                 for (i, sense) in entry.senses.iter().enumerate() {
                     self.sense(&mut o, sense, &format!("{}.", i + 1), 4, max_examples);
                 }
             }
-        }
-        if let Some(tr) = &res.translations {
-            let _ = writeln!(o);
-            let _ = writeln!(
-                o,
-                "{LANG}Translations{LANG:#} {DIM}→ {}{DIM:#}",
-                names(&tr.targets)
-            );
-            self.groups(&mut o, tr, 2);
         }
         let _ = writeln!(o);
         let _ = writeln!(o, "{}", footer(&res.provenance));
@@ -81,7 +60,7 @@ impl Renderer {
             } else {
                 format!("{DIM}({}){DIM:#} ", s.tags.join(", "))
             };
-            let _ = writeln!(o, "{pad}{NUM}{label}{NUM:#} {tags}{}", self.t(&s.gloss));
+            let _ = writeln!(o, "{pad}{NUM}{label}{NUM:#} {tags}{}", s.gloss);
         }
         for (j, sub) in s.subsenses.iter().enumerate() {
             self.sense(
@@ -93,9 +72,9 @@ impl Renderer {
             );
         }
         for ex in s.examples.iter().take(max_examples) {
-            let _ = write!(o, "{text_pad}{EXAMPLE}“{}”{EXAMPLE:#}", self.t(&ex.text));
+            let _ = write!(o, "{text_pad}{EXAMPLE}“{}”{EXAMPLE:#}", ex.text);
             if let Some(tr) = &ex.translation {
-                let _ = write!(o, " {DIM}— {}{DIM:#}", self.t(tr));
+                let _ = write!(o, " {DIM}— {}{DIM:#}", tr);
             }
             let _ = writeln!(o);
         }
@@ -109,93 +88,11 @@ impl Renderer {
         }
     }
 
-    pub fn translate(&self, res: &TranslateResult) -> String {
-        let mut o = String::new();
-        let _ = writeln!(
-            o,
-            "{HEADWORD}{}{HEADWORD:#} {DIM}→ {}{DIM:#}",
-            self.t(&res.resolved),
-            names(&res.targets)
-        );
-        if let Some(note) = match_note(res.match_kind, &res.query) {
-            let _ = writeln!(o, "{NOTE}{}{NOTE:#}", self.t(&note));
-        }
-        self.groups(&mut o, res, 0);
-        let _ = writeln!(o);
-        let _ = writeln!(o, "{}", footer(&res.provenance));
-        o
-    }
-
-    fn groups(&self, o: &mut String, res: &TranslateResult, indent: usize) {
-        let pad = " ".repeat(indent);
-        let mut last_pos: Option<&str> = None;
-        for g in &res.groups {
-            if last_pos != Some(g.pos_label.as_str()) {
-                let _ = writeln!(o);
-                let _ = writeln!(o, "{pad}{POS}{}{POS:#}", g.pos_label.to_lowercase());
-                last_pos = Some(&g.pos_label);
-            }
-            let sense = g.sense.as_deref().unwrap_or("(general)");
-            let _ = writeln!(o, "{pad}  {}", self.t(sense));
-            for lang in &res.targets {
-                let items: Vec<String> = g
-                    .translations
-                    .iter()
-                    .filter(|t| t.lang == *lang)
-                    .map(|t| self.translation(t))
-                    .collect();
-                if !items.is_empty() {
-                    let _ = writeln!(
-                        o,
-                        "{pad}    {NUM}{}{NUM:#}  {}",
-                        lang.code(),
-                        items.join(", ")
-                    );
-                }
-            }
-            if !g.see.is_empty() {
-                let label = if g.translations.is_empty() {
-                    "see"
-                } else {
-                    "see also"
-                };
-                let _ = writeln!(o, "{pad}    {DIM}{label}: {}{DIM:#}", g.see.join(", "));
-            }
-        }
-    }
-
-    fn translation(&self, t: &Translation) -> String {
-        let shown = t.alt.as_deref().unwrap_or(&t.word);
-        let mut s = format!("{WORD}{}{WORD:#}", self.t(shown));
-        if let Some(g) = &t.gender {
-            let _ = write!(s, " {DIM}{g}{DIM:#}");
-        }
-        if let Some(r) = &t.roman {
-            let _ = write!(s, " {DIM}({r}){DIM:#}");
-        }
-        s
-    }
-
-    pub fn not_found(&self, query: &str, langs: &str, folded: bool) -> String {
-        let mut s = format!(
-            "{ERR}Not found:{ERR:#} no {langs} entry for “{}” on Wiktionary.",
-            self.t(query)
-        );
-        if qamus_core::normalize::contains_arabic(query) && !folded {
-            let _ = write!(
-                s,
-                "\n{DIM}Hint: try --fold to match أ/إ/آ, ى and ة variants.{DIM:#}"
-            );
-        }
-        s
-    }
-
-    pub fn no_translations(&self, query: &str, langs: &str) -> String {
+    pub fn not_found(&self, query: &str, langs: &[LangCode]) -> String {
+        let langs: Vec<String> = langs.iter().map(display_name).collect();
         format!(
-            "{ERR}Not found:{ERR:#} no {langs} translations for English “{}” on Wiktionary.\n\
-             {DIM}Translations are listed on English entries; try `qamus {}` for definitions.{DIM:#}",
-            self.t(query),
-            self.t(query)
+            "{ERR}Not found:{ERR:#} no {} entry for “{query}” on Wiktionary.",
+            langs.join(", ")
         )
     }
 
@@ -215,18 +112,6 @@ impl Renderer {
             "{WORD}Lookups{WORD:#}   {} found, {} not found {DIM}({} expired){DIM:#}",
             s.lookups_found, s.lookups_not_found, s.lookups_expired
         );
-        let _ = writeln!(
-            o,
-            "{WORD}Rows{WORD:#}      {} entries · {} senses · {} examples · {} translations",
-            s.entries, s.senses, s.examples, s.translations
-        );
-        for src in &s.sources {
-            let _ = writeln!(
-                o,
-                "{WORD}Source{WORD:#}    {} {DIM}({}, {} entries){DIM:#}",
-                src.name, src.kind, src.entries
-            );
-        }
         o
     }
 }
@@ -238,26 +123,22 @@ pub fn error(err: &anyhow::Error) -> String {
 fn match_note(kind: MatchKind, query: &str) -> Option<String> {
     match kind {
         MatchKind::Exact => None,
-        MatchKind::DiacriticsStripped => Some(format!("(searched “{query}” without diacritics)")),
         MatchKind::Lowercased => Some(format!("(searched “{query}” in lowercase)")),
-        MatchKind::Folded => Some(format!("(searched “{query}” with Arabic letter folding)")),
+        MatchKind::DiacriticsStripped => Some(format!("(searched “{query}” without diacritics)")),
     }
 }
 
-fn lang_header(lang: Lang) -> String {
-    if lang.name() == lang.native_name() {
-        lang.name().to_owned()
-    } else {
-        format!("{} · {}", lang.name(), lang.native_name())
-    }
+/// English name from the built-in table, or the code itself.
+fn display_name(code: &LangCode) -> String {
+    lang_name(code).unwrap_or(code.as_str()).to_owned()
 }
 
-fn names(langs: &[Lang]) -> String {
-    langs
-        .iter()
-        .map(|l| l.name())
-        .collect::<Vec<_>>()
-        .join(", ")
+fn lang_header(code: &LangCode) -> String {
+    let name = display_name(code);
+    match native_name(code) {
+        Some(native) if native != name => format!("{name} · {native}"),
+        _ => name,
+    }
 }
 
 fn letter(i: usize) -> String {

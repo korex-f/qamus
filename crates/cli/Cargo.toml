@@ -1,6 +1,6 @@
 [package]
 name = "qamus"
-description = "Multi-language (English, French, Arabic) dictionary for the terminal"
+description = "English–French dictionary for the terminal (Wiktionary data)"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
@@ -8,7 +8,7 @@ license.workspace = true
 repository.workspace = true
 authors.workspace = true
 readme = "../../README.md"
-keywords = ["dictionary", "wiktionary", "arabic", "french", "cli"]
+keywords = ["dictionary", "wiktionary", "french", "english", "cli"]
 categories = ["command-line-utilities", "text-processing"]
 
 [[bin]]

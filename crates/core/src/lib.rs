@@ -4,16 +4,16 @@
 //! logic lives in UI code. See CLAUDE.md for the architecture.
 //!
 //! ```no_run
-//! use qamus_core::{Cache, Dictionary, LookupOptions, WiktionarySource};
+//! use qamus_core::{Cache, Dictionary, LookupOptions, WiktionarySource, default_langs};
 //!
-//! let mut dict = Dictionary::new(Cache::open_default()?, vec![Box::new(WiktionarySource::new())]);
-//! if let Some(result) = dict.lookup("كِتَاب", &LookupOptions::default())? {
+//! let source = WiktionarySource::new(default_langs());
+//! let mut dict = Dictionary::new(Cache::open_default()?, vec![Box::new(source)]);
+//! if let Some(result) = dict.lookup("élève", &LookupOptions::default())? {
 //!     println!("{}", serde_json::to_string_pretty(&result).unwrap());
 //! }
 //! # Ok::<(), qamus_core::Error>(())
 //! ```
 
-pub mod bidi;
 pub mod cache;
 pub mod dictionary;
 pub mod html;
@@ -23,7 +23,7 @@ pub mod paths;
 pub mod source;
 
 pub use cache::{Cache, Stats, Ttl};
-pub use dictionary::{Dictionary, LookupOptions, TranslateOptions};
+pub use dictionary::{Dictionary, LookupOptions, candidates};
 pub use model::*;
 pub use source::{Source, SourceError, SourceKind, WiktionarySource};
 
@@ -33,6 +33,8 @@ pub enum Error {
     Source(#[from] SourceError),
     #[error("cache database error: {0}")]
     Cache(#[from] rusqlite::Error),
+    #[error("cache holds malformed data: {0}")]
+    CacheData(#[from] serde_json::Error),
     #[error("cache I/O error: {0}")]
     Io(#[from] std::io::Error),
     #[error(

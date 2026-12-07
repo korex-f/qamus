@@ -15,6 +15,7 @@ thiserror.workspace = true
 rusqlite.workspace = true
 ureq.workspace = true
 percent-encoding.workspace = true
+unicode-normalization.workspace = true
 
 [lints]
 workspace = true
