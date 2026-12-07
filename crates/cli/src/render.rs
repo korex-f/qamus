@@ -125,6 +125,7 @@ fn match_note(kind: MatchKind, query: &str) -> Option<String> {
         MatchKind::Exact => None,
         MatchKind::Lowercased => Some(format!("(searched “{query}” in lowercase)")),
         MatchKind::DiacriticsStripped => Some(format!("(searched “{query}” without diacritics)")),
+        MatchKind::Inflection => Some(format!("(“{query}” is an inflected form)")),
     }
 }
 

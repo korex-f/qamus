@@ -154,6 +154,8 @@ pub enum MatchKind {
     Lowercased,
     /// Combining marks removed: `élève` → `eleve`.
     DiacriticsStripped,
+    /// An inflected form of the headword: `ran` → `run` (pack `form_index`).
+    Inflection,
 }
 
 /// Provenance of a lookup result.
