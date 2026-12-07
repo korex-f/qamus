@@ -10,6 +10,14 @@ use rusqlite::{Connection, params};
 /// Commit every this many input lines.
 pub const COMMIT_EVERY: usize = 5_000;
 
+/// Rows removed by [`Db::slim`].
+#[derive(Debug, Default, Clone, Copy)]
+pub struct SlimStats {
+    pub headwords: i64,
+    pub sections: i64,
+    pub senses: i64,
+}
+
 pub struct Head {
     pub id: i64,
     next_ord: i64,
@@ -242,6 +250,58 @@ impl Db {
             [],
         )?;
         Ok(n)
+    }
+
+    /// Delete every headword with no translation row in any of its sections,
+    /// with its sections, senses, examples, synonyms and form_index rows.
+    /// Set-based, through temp tables.
+    pub fn slim(&self) -> Result<SlimStats> {
+        let c = &self.conn;
+        c.execute_batch(
+            "CREATE TEMP TABLE keep_hw (id INTEGER PRIMARY KEY);
+             INSERT OR IGNORE INTO keep_hw
+               SELECT s.headword_id FROM translations t JOIN pos_sections s ON s.id = t.section_id;
+             CREATE TEMP TABLE dead_hw (id INTEGER PRIMARY KEY);
+             INSERT INTO dead_hw SELECT id FROM headwords WHERE id NOT IN (SELECT id FROM keep_hw);
+             CREATE TEMP TABLE dead_sec (id INTEGER PRIMARY KEY);
+             INSERT INTO dead_sec SELECT id FROM pos_sections WHERE headword_id IN (SELECT id FROM dead_hw);
+             CREATE TEMP TABLE dead_sense (id INTEGER PRIMARY KEY);
+             INSERT INTO dead_sense SELECT id FROM senses WHERE section_id IN (SELECT id FROM dead_sec);",
+        )?;
+        let n = |sql: &str| -> Result<i64> { Ok(c.query_row(sql, [], |r| r.get(0))?) };
+        let stats = SlimStats {
+            headwords: n("SELECT COUNT(*) FROM dead_hw")?,
+            sections: n("SELECT COUNT(*) FROM dead_sec")?,
+            senses: n("SELECT COUNT(*) FROM dead_sense")?,
+        };
+        c.execute_batch(
+            "DELETE FROM examples WHERE section_id IN (SELECT id FROM dead_sec)
+               OR sense_id IN (SELECT id FROM dead_sense);
+             DELETE FROM synonyms WHERE section_id IN (SELECT id FROM dead_sec);
+             DELETE FROM senses WHERE id IN (SELECT id FROM dead_sense);
+             DELETE FROM form_index WHERE headword_id IN (SELECT id FROM dead_hw);
+             DELETE FROM pos_sections WHERE id IN (SELECT id FROM dead_sec);
+             DELETE FROM headwords WHERE id IN (SELECT id FROM dead_hw);
+             DROP TABLE keep_hw; DROP TABLE dead_hw; DROP TABLE dead_sec; DROP TABLE dead_sense;",
+        )?;
+        // Nothing may point at a removed row.
+        let dangling = n("SELECT
+              (SELECT COUNT(*) FROM form_index WHERE headword_id NOT IN (SELECT id FROM headwords))
+            + (SELECT COUNT(*) FROM pos_sections WHERE headword_id NOT IN (SELECT id FROM headwords))
+            + (SELECT COUNT(*) FROM senses WHERE section_id NOT IN (SELECT id FROM pos_sections))
+            + (SELECT COUNT(*) FROM senses WHERE parent_id IS NOT NULL AND parent_id NOT IN (SELECT id FROM senses))
+            + (SELECT COUNT(*) FROM translations WHERE section_id NOT IN (SELECT id FROM pos_sections))
+            + (SELECT COUNT(*) FROM translations WHERE sense_id IS NOT NULL AND sense_id NOT IN (SELECT id FROM senses))
+            + (SELECT COUNT(*) FROM translations WHERE origin_sense_id IS NOT NULL AND origin_sense_id NOT IN (SELECT id FROM senses))
+            + (SELECT COUNT(*) FROM examples WHERE section_id IS NOT NULL AND section_id NOT IN (SELECT id FROM pos_sections))
+            + (SELECT COUNT(*) FROM examples WHERE sense_id IS NOT NULL AND sense_id NOT IN (SELECT id FROM senses))
+            + (SELECT COUNT(*) FROM examples WHERE translation_id IS NOT NULL AND translation_id NOT IN (SELECT id FROM translations))
+            + (SELECT COUNT(*) FROM synonyms WHERE section_id NOT IN (SELECT id FROM pos_sections))")?;
+        anyhow::ensure!(
+            dangling == 0,
+            "slimming left {dangling} dangling references"
+        );
+        Ok(stats)
     }
 
     pub fn meta(&self, key: &str, value: &str) -> Result<()> {

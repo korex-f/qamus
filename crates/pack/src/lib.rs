@@ -53,6 +53,8 @@ pub struct BuildOptions {
     /// Translation words in more than this fraction of the linked sentences of
     /// their language are not match evidence (0.01 is the CLI default).
     pub tatoeba_max_df: f64,
+    /// Keep every headword. Default (false): only headwords with a translation row.
+    pub full: bool,
 }
 
 #[derive(Debug, Default)]
@@ -63,6 +65,7 @@ pub struct Stats {
     /// `(origin, rows)` of the translations table.
     pub origins: Vec<(String, i64)>,
     pub stub_forms_resolved: usize,
+    pub slimmed: Option<db::SlimStats>,
     pub tatoeba: Option<tatoeba::TatoebaStats>,
     pub elapsed_secs: f64,
     pub bytes_in: u64,
@@ -101,6 +104,13 @@ impl std::fmt::Display for Stats {
         )?;
         if let Some(t) = &self.tatoeba {
             write!(f, "{t}")?;
+        }
+        if let Some(s) = &self.slimmed {
+            writeln!(
+                f,
+                "slimmed (headwords without translations removed): {} headwords, {} sections, {} senses",
+                s.headwords, s.sections, s.senses
+            )?;
         }
         writeln!(
             f,
@@ -253,6 +263,11 @@ pub fn build(opts: &BuildOptions) -> Result<Stats> {
         stats.tatoeba = Some(tatoeba::run(&db, dir, opts.tatoeba_max_df)?);
     }
 
+    // Slim: drop headwords without any translation row.
+    if !opts.full {
+        stats.slimmed = Some(db.slim()?);
+    }
+
     // Metadata.
     for l in [("en", "English", "English"), ("fr", "French", "Français")] {
         db.conn.execute(
@@ -270,6 +285,7 @@ pub fn build(opts: &BuildOptions) -> Result<Stats> {
     db.meta("schema", &qamus_core::PACK_SCHEMA_VERSION.to_string())?;
     db.meta("version", &opts.version)?;
     db.meta("built_at", &rfc3339_utc(now))?;
+    db.meta("coverage", if opts.full { "full" } else { "translated" })?;
     db.meta("sources", &serde_json::to_string(&sources)?)?;
     if opts.tatoeba_dir.is_some() {
         db.meta("license", &format!("{LICENSE}{TATOEBA_LICENSE}"))?;

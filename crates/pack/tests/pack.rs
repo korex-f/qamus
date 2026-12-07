@@ -31,6 +31,10 @@ fn built(tag: &str, collocates: bool) -> Built {
 }
 
 fn built_with(tag: &str, collocates: bool, tatoeba: Option<PathBuf>) -> Built {
+    built_full(tag, collocates, tatoeba, true)
+}
+
+fn built_full(tag: &str, collocates: bool, tatoeba: Option<PathBuf>, full: bool) -> Built {
     let path = std::env::temp_dir().join(format!(
         "qamus-pack-test-{}-{tag}.sqlite",
         std::process::id()
@@ -47,6 +51,7 @@ fn built_with(tag: &str, collocates: bool, tatoeba: Option<PathBuf>) -> Built {
         tatoeba_date: "2026-12-05".into(),
         // The fixture is tiny: every word would exceed 1%, so disable the cutoff.
         tatoeba_max_df: 1.0,
+        full,
     })
     .unwrap();
     Built {
@@ -547,4 +552,61 @@ fn section_forms_have_no_duplicate_spellings() {
             s.forms
         );
     }
+}
+
+fn count(path: &Path, sql: &str) -> i64 {
+    rusqlite::Connection::open(path)
+        .unwrap()
+        .query_row(sql, [], |r| r.get(0))
+        .unwrap()
+}
+
+#[test]
+fn slim_drops_untranslated_headwords_and_full_keeps_them() {
+    // "plinth" (synthetic, last line of en.jsonl) has no translation.
+    let q = "SELECT COUNT(*) FROM headwords WHERE word = 'plinth'";
+    let forms = "SELECT COUNT(*) FROM form_index WHERE form_norm = 'plinths'";
+    let senses = "SELECT COUNT(*) FROM senses s JOIN pos_sections p ON p.id = s.section_id \
+                  JOIN headwords h ON h.id = p.headword_id WHERE h.word = 'plinth'";
+
+    let full = built_full("full", true, None, true);
+    assert_eq!(count(&full.path, q), 1);
+    assert_eq!(count(&full.path, forms), 1);
+    assert!(count(&full.path, senses) > 0);
+    assert_eq!(full.pack.meta()["coverage"], "full");
+    assert!(full.stats.slimmed.is_none());
+
+    let slim = built_full("slim", true, None, false);
+    assert_eq!(count(&slim.path, q), 0);
+    assert_eq!(count(&slim.path, forms), 0);
+    assert_eq!(count(&slim.path, senses), 0);
+    assert_eq!(slim.pack.meta()["coverage"], "translated");
+    let s = slim.stats.slimmed.unwrap();
+    assert_eq!(s.headwords, 1);
+    assert!(s.senses >= 1);
+    // Translated words and every French headword survive.
+    assert!(
+        slim.pack
+            .find("run", Some(&lang("en")))
+            .is_ok_and(|h| !h.is_empty())
+    );
+    for w in ["courir", "maison", "course", "passer"] {
+        assert_eq!(
+            count(
+                &slim.path,
+                &format!("SELECT COUNT(*) FROM headwords WHERE lang='fr' AND word='{w}'")
+            ),
+            1,
+            "{w}"
+        );
+    }
+    // No dangling references (Db::slim already checks; recheck from outside).
+    assert_eq!(
+        count(
+            &slim.path,
+            "SELECT COUNT(*) FROM translations WHERE origin_sense_id IS NOT NULL \
+             AND origin_sense_id NOT IN (SELECT id FROM senses)"
+        ),
+        0
+    );
 }

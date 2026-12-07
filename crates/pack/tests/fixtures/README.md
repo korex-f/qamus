@@ -9,6 +9,8 @@ Trimmed copies of real Kaikki (wiktextract) lines, dump enwiktionary 2026-10-01.
 
 - `en.jsonl`, last line: **"runned"**, a hand-written form-of stub (`nonstandard past of run`). The sampled English data holds no stub whose lemma is in the fixtures, and the stub-to-lemma resolution needs one.
 
+- `en.jsonl`, final line: **"plinth"**, a hand-written noun with one plural form and no translations. It checks that slim builds (the default) drop headwords without translation rows and that `--full` keeps them.
+
 Everything else is real.
 
 ## Per-word pages vs the big file (French)

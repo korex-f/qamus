@@ -50,6 +50,9 @@ enum Cmd {
         /// Tatoeba sentences are too frequent to count as match evidence.
         #[arg(long, default_value_t = 0.01)]
         tatoeba_max_df: f64,
+        /// Keep every headword (default: only headwords with a translation row).
+        #[arg(long)]
+        full: bool,
     },
 }
 
@@ -66,6 +69,7 @@ fn main() -> Result<()> {
             tatoeba_dir,
             tatoeba_date,
             tatoeba_max_df,
+            full,
         } => {
             let stats = build(&BuildOptions {
                 en,
@@ -78,6 +82,7 @@ fn main() -> Result<()> {
                 tatoeba_dir,
                 tatoeba_date,
                 tatoeba_max_df,
+                full,
             })?;
             print!("{stats}");
         }
