@@ -152,6 +152,16 @@ pub struct Cand {
     pref: (u8, usize),
     eng: u64,
     fra: u64,
+    /// Hash of the sentence shown as `text`: candidates with the same text
+    /// (the tu/vous variants of one English sentence) count once.
+    text: u64,
+}
+
+pub fn text_key(text: &str) -> u64 {
+    use std::hash::{Hash, Hasher};
+    let mut h = std::collections::hash_map::DefaultHasher::new();
+    text.trim().hash(&mut h);
+    h.finish()
 }
 
 impl Ord for Cand {
@@ -175,6 +185,14 @@ impl Best {
     pub fn offer(&mut self, c: Cand, cap: usize) {
         if self.cands.iter().any(|o| o.eng == c.eng && o.fra == c.fra) {
             return;
+        }
+        // Same text: keep only the preferred candidate.
+        if let Some(i) = self.cands.iter().position(|o| o.text == c.text) {
+            if c < self.cands[i] {
+                self.cands.remove(i);
+            } else {
+                return;
+            }
         }
         self.cands.push(c);
         self.cands.sort();
@@ -657,6 +675,7 @@ pub fn run(db: &Db, dir: &Path, max_df: f64) -> Result<TatoebaStats> {
             pref: preference(elen),
             eng: eid,
             fra: fid,
+            text: text_key(&e.0),
         };
         for h in &es.hids {
             if let Some(ts) = en_targets.by_head.get(h) {
@@ -675,6 +694,7 @@ pub fn run(db: &Db, dir: &Path, max_df: f64) -> Result<TatoebaStats> {
         }
         let fr_cand = Cand {
             pref: preference(flen),
+            text: text_key(&f.0),
             ..en_cand
         };
         for h in &fs.hids {
@@ -799,6 +819,7 @@ mod tests {
             pref: preference(len),
             eng: e,
             fra: e,
+            text: e,
         };
         let mut b = Best::default();
         for (len, e) in [(150, 1), (30, 2), (10, 3), (30, 2), (60, 4)] {
@@ -806,6 +827,23 @@ mod tests {
         }
         let ids: Vec<u64> = b.cands.iter().map(|c| c.eng).collect();
         assert_eq!(ids, [2, 4]);
+    }
+
+    #[test]
+    fn best_buffer_dedupes_by_text_keeping_the_preferred() {
+        let c = |len: usize, eng: u64, fra: u64, text: &str| Cand {
+            pref: preference(len),
+            eng,
+            fra,
+            text: text_key(text),
+        };
+        let mut b = Best::default();
+        // Two French variants (tu/vous) of one English sentence, and another sentence.
+        b.offer(c(24, 9, 91, "You've run out of time."), 5);
+        b.offer(c(24, 9, 90, "You've run out of time."), 5);
+        b.offer(c(30, 4, 40, "Time is up."), 5);
+        let ids: Vec<(u64, u64)> = b.cands.iter().map(|c| (c.eng, c.fra)).collect();
+        assert_eq!(ids, [(9, 90), (4, 40)]);
     }
 
     #[test]
@@ -902,6 +940,7 @@ mod tests {
             pref: preference(30),
             eng: 1,
             fra: 2,
+            text: 0,
         };
         let mut buckets = HashMap::new();
         let r = attach(&mut buckets, 0, 7, true, &ts, &other, &cand);
