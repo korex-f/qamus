@@ -82,7 +82,9 @@ fn bilingual_en_fr_groups_and_merges() {
     // "transitive" comes from the sense and from the translation: deduplicated.
     assert_eq!(v0.labels, ["transitive"]);
     assert_eq!(v0.collocates, ["a distance"]);
-    assert_eq!(v0.examples.len(), 2); // tatoeba pair via translation + wiktionary sense example
+    // Only the translated pair attached to the translation: the English-only
+    // sense example (id 6 is on a sense) belongs to definition().
+    assert_eq!(v0.examples.len(), 1);
     assert_eq!(v0.examples[0].author.as_deref(), Some("alice"));
     assert_eq!(v0.examples[0].tatoeba_id, Some(123));
     assert_eq!(v0.examples[0].source, ExampleSource::Tatoeba);

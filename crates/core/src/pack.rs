@@ -283,7 +283,8 @@ impl Pack {
     ///
     /// Labels and domains are those of the attached source senses plus the
     /// first row's own labels; each item keeps its own labels too. Collocates
-    /// and origin come from the group's first row.
+    /// and origin come from the group's first row. Examples are the translated
+    /// pairs attached to the group's rows (`translation_id`).
     fn translation_groups(
         &self,
         section_id: i64,
@@ -359,11 +360,15 @@ impl Pack {
                     }
                 }
             };
+            // Only translated pairs, attached through translation_id. Sense
+            // examples (matched='sense') are English-only or monolingual and
+            // belong to definition(); showing them here would also repeat
+            // them under every group that references the same sense.
             for r in &g {
-                push(self.examples_where("translation_id = ?1", r.id)?);
-            }
-            for sid in &sense_ids {
-                push(self.examples_where("sense_id = ?1 AND matched = 'sense'", *sid)?);
+                push(self.examples_where(
+                    "translation_id = ?1 AND translation IS NOT NULL AND translation <> ''",
+                    r.id,
+                )?);
             }
 
             let translations = g
