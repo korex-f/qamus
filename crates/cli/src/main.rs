@@ -379,8 +379,9 @@ fn data(action: DataAction, output: &mut Output) -> anyhow::Result<u8> {
                 .as_deref()
                 .map_or(InstallSource::Manifest, InstallSource::from_arg);
             let mut p = progress::ProgressLine::new(&name);
-            let path = qamus_core::install(&name, source, &mut |pr| p.update(pr))?;
+            let result = qamus_core::install(&name, source, &mut |pr| p.update(pr));
             p.finish();
+            let path = result?;
             let version = Pack::open(&path)
                 .ok()
                 .and_then(|p| p.meta().get("version").cloned())
@@ -493,7 +494,7 @@ fn print_json_error(err: &anyhow::Error) {
     let v = serde_json::json!({
         "schema": JSON_SCHEMA_VERSION,
         "found": false,
-        "error": { "kind": kind, "message": format!("{err:#}") }
+        "error": { "kind": kind, "message": render::error_text(err) }
     });
     println!("{v}");
 }

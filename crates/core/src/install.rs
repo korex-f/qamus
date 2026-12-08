@@ -303,10 +303,32 @@ fn run(
         done: 0,
         total: None,
     });
-    Pack::open(tmp)?;
+    Pack::open(tmp).map_err(|e| match e {
+        Error::PackSchema { .. } => e,
+        other => Error::Install(format!(
+            "the downloaded file is not a valid qamus data pack ({})",
+            root_message(&other)
+        )),
+    })?;
     let dest = dir.join(format!("{name}.sqlite"));
     fs::rename(tmp, &dest)?;
     Ok(dest)
+}
+
+/// Message of the innermost cause, so wrapped errors are not repeated.
+fn root_message(err: &dyn std::error::Error) -> String {
+    let mut cur = err;
+    while let Some(next) = cur.source() {
+        cur = next;
+    }
+    let msg = cur.to_string();
+    match msg
+        .strip_prefix("Error code ")
+        .and_then(|m| m.split_once(": "))
+    {
+        Some((_, rest)) => rest.to_owned(),
+        None => msg,
+    }
 }
 
 fn resolve(
@@ -512,6 +534,26 @@ mod tests {
         let err =
             install_into(packs.path(), "en-fr", InstallSource::Path(zst), &mut noop).unwrap_err();
         assert!(matches!(err, Error::PackSchema { found: 99, .. }), "{err}");
+        assert_eq!(fs::read_dir(packs.path()).unwrap().count(), 0);
+    }
+
+    #[test]
+    fn non_sqlite_payload_is_rejected_and_cleaned_up() {
+        let src = tempfile::tempdir().unwrap();
+        let packs = tempfile::tempdir().unwrap();
+        let raw: Vec<u8> = (0..200_000u32)
+            .map(|i| (i.wrapping_mul(2_654_435_761) >> 13) as u8)
+            .collect();
+        let zst = write_zst(src.path(), &raw);
+        let err =
+            install_into(packs.path(), "en-fr", InstallSource::Path(zst), &mut noop).unwrap_err();
+        assert!(matches!(err, Error::Install(_)), "{err}");
+        let msg = err.to_string();
+        assert!(
+            msg.starts_with("install failed: the downloaded file is not a valid qamus data pack ("),
+            "{msg}"
+        );
+        assert_eq!(msg.matches("not a database").count(), 1, "{msg}");
         assert_eq!(fs::read_dir(packs.path()).unwrap().count(), 0);
     }
 

@@ -265,7 +265,21 @@ impl Renderer {
 }
 
 pub fn error(err: &anyhow::Error) -> String {
-    format!("{ERR}error:{ERR:#} {err:#}")
+    format!("{ERR}error:{ERR:#} {}", error_text(err))
+}
+
+/// The error chain joined with ": ", skipping causes whose text the previous
+/// message already contains (wrapper errors that print their source).
+pub fn error_text(err: &anyhow::Error) -> String {
+    let mut text = err.to_string();
+    for cause in err.chain().skip(1) {
+        let c = cause.to_string();
+        if !text.contains(&c) {
+            text.push_str(": ");
+            text.push_str(&c);
+        }
+    }
+    text
 }
 
 // ---- shared pieces -------------------------------------------------------------

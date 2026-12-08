@@ -52,7 +52,7 @@ pub enum Error {
     #[error("cannot locate a cache directory: neither XDG_CACHE_HOME nor HOME is set")]
     NoCacheDir,
     #[error(
-        "pack schema version {found} is not supported (this qamus reads version {supported}); install a matching pack or upgrade qamus"
+        "pack schema {found} is not supported by this qamus (expected {supported}); update qamus"
     )]
     PackSchema { found: u32, supported: u32 },
     #[error("pack holds malformed data: {0}")]
