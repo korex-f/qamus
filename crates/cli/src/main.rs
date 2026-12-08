@@ -1,9 +1,12 @@
 //! `qamus`: command-line front-end. Parses arguments, calls qamus-core,
 //! renders. No lookup logic lives here.
 
+#![allow(dead_code)] // removed once the frame renderer lands
+
 mod out;
 mod progress;
 mod render;
+mod wrap;
 
 use std::ffi::OsString;
 use std::io::{IsTerminal, Write};

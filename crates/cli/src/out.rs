@@ -21,6 +21,59 @@ pub fn use_color(when: ColorWhen, is_tty: bool, no_color: bool, term_dumb: bool)
     }
 }
 
+/// Layout of the terminal output.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum StyleWhen {
+    Auto,
+    Full,
+    Plain,
+}
+
+impl StyleWhen {
+    /// Parse a `--style` / `QAMUS_STYLE` value (case-insensitive).
+    pub fn parse(s: &str) -> Option<Self> {
+        match s.trim().to_ascii_lowercase().as_str() {
+            "auto" => Some(Self::Auto),
+            "full" => Some(Self::Full),
+            "plain" => Some(Self::Plain),
+            _ => None,
+        }
+    }
+}
+
+/// Whether to draw the frame: `full` always, `plain` never, `auto` on a TTY.
+pub fn use_frame(style: StyleWhen, is_tty: bool) -> bool {
+    match style {
+        StyleWhen::Full => true,
+        StyleWhen::Plain => false,
+        StyleWhen::Auto => is_tty,
+    }
+}
+
+/// Narrowest and widest frame, in columns.
+pub const MIN_WIDTH: usize = 40;
+pub const MAX_WIDTH: usize = 120;
+const DEFAULT_WIDTH: usize = 80;
+
+/// Frame width: the terminal's when stdout is one, else `$COLUMNS`, else 80,
+/// clamped to [40, 120].
+pub fn resolve_width(tty_width: Option<usize>, columns: Option<&str>) -> usize {
+    let from_env = columns
+        .and_then(|c| c.trim().parse::<usize>().ok())
+        .filter(|&c| c > 0);
+    tty_width
+        .filter(|&w| w > 0)
+        .or(from_env)
+        .unwrap_or(DEFAULT_WIDTH)
+        .clamp(MIN_WIDTH, MAX_WIDTH)
+}
+
+/// The width to render for; decide it before spawning a pager.
+pub fn terminal_width() -> usize {
+    let tty = terminal_size::terminal_size().map(|(w, _)| usize::from(w.0));
+    resolve_width(tty, std::env::var("COLUMNS").ok().as_deref())
+}
+
 /// Page only for interactive human output.
 pub fn should_page(is_tty: bool, no_pager: bool, json: bool) -> bool {
     is_tty && !no_pager && !json
@@ -103,6 +156,30 @@ mod tests {
         assert!(!use_color(Auto, true, false, true));
         assert!(use_color(Always, false, true, true));
         assert!(!use_color(Never, true, false, false));
+    }
+
+    #[test]
+    fn style_parsing_and_frame_decision() {
+        assert_eq!(StyleWhen::parse("FULL"), Some(StyleWhen::Full));
+        assert_eq!(StyleWhen::parse(" plain "), Some(StyleWhen::Plain));
+        assert_eq!(StyleWhen::parse("auto"), Some(StyleWhen::Auto));
+        assert_eq!(StyleWhen::parse("fancy"), None);
+        assert!(use_frame(StyleWhen::Auto, true));
+        assert!(!use_frame(StyleWhen::Auto, false));
+        assert!(use_frame(StyleWhen::Full, false));
+        assert!(!use_frame(StyleWhen::Plain, true));
+    }
+
+    #[test]
+    fn width_resolution() {
+        assert_eq!(resolve_width(Some(100), Some("60")), 100);
+        assert_eq!(resolve_width(None, Some("60")), 60);
+        assert_eq!(resolve_width(None, None), 80);
+        assert_eq!(resolve_width(None, Some("junk")), 80);
+        assert_eq!(resolve_width(None, Some("0")), 80);
+        assert_eq!(resolve_width(Some(300), None), 120);
+        assert_eq!(resolve_width(Some(20), None), 40);
+        assert_eq!(resolve_width(None, Some("200")), 120);
     }
 
     #[test]
