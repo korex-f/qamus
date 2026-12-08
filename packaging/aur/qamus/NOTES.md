@@ -63,3 +63,12 @@ the `.SRCINFO` next to it is current. `makepkg` from the real tarball took about
 tests passed, and `namcap` reported nothing for the PKGBUILD or the package. When an account
 exists: add the SSH key at aur.archlinux.org, then
 `git clone ssh://aur@aur.archlinux.org/qamus.git`, copy `PKGBUILD` and `.SRCINFO` in, commit, push.
+
+## Completions and man page
+
+`package()` runs the built binary to install bash, zsh and fish completions and
+`qamus.1` (`qamus completions <shell>`, `qamus manpage`). This needs a source
+tag that contains those subcommands, so it ships with the next release: when
+tagging it, bump `pkgver`, run `updpkgsums` and regenerate `.SRCINFO`. The
+current `0.1.1` tag does not have them, so do not build this PKGBUILD against
+it. makepkg compresses the man page itself.

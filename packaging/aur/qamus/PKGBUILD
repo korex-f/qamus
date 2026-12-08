@@ -36,6 +36,11 @@ check() {
 package() {
   cd "$pkgname-$pkgver"
   install -Dm755 target/release/qamus -t "$pkgdir/usr/bin/"
+  # Completions and man page come from the binary's own clap command.
+  target/release/qamus completions bash | install -Dm644 /dev/stdin "$pkgdir/usr/share/bash-completion/completions/qamus"
+  target/release/qamus completions zsh | install -Dm644 /dev/stdin "$pkgdir/usr/share/zsh/site-functions/_qamus"
+  target/release/qamus completions fish | install -Dm644 /dev/stdin "$pkgdir/usr/share/fish/vendor_completions.d/qamus.fish"
+  target/release/qamus manpage | install -Dm644 /dev/stdin "$pkgdir/usr/share/man/man1/qamus.1"
   install -Dm644 README.md -t "$pkgdir/usr/share/doc/$pkgname/"
   install -Dm644 LICENSE-MIT LICENSE-APACHE -t "$pkgdir/usr/share/licenses/$pkgname/"
 }
