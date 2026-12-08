@@ -9,10 +9,12 @@ use std::path::Path;
 use anstyle::{AnsiColor, Style};
 use qamus_core::cache::now_unix;
 use qamus_core::{
-    BilingualEntry, BilingualSection, Card, DefinitionEntry, DefinitionSense, ExamplePair,
-    ExampleSource, Form, LangCode, LanguageInfo, MatchKind, Origin, Overview, Pronunciation,
-    Provenance, Stats, TranslationItem, lang_name,
+    BilingualEntry, BilingualSection, BilingualSense, Card, DefinitionEntry, DefinitionSense,
+    ExamplePair, ExampleSource, Form, LangCode, LanguageInfo, MatchKind, Origin, Overview,
+    Pronunciation, Provenance, Stats, TranslationItem, lang_name,
 };
+
+mod frame;
 
 const BOLD: Style = Style::new().bold();
 const DIM: Style = Style::new().dimmed();
@@ -46,13 +48,21 @@ const MAX_REGIONS: usize = 2;
 
 pub struct Renderer {
     langs: Vec<LanguageInfo>,
+    /// `Some(width)` draws the bat-style frame; `None` is the plain layout.
+    frame: Option<usize>,
 }
 
 impl Renderer {
     /// `langs` are the languages of the installed packs (names for headers);
     /// the built-in table is the fallback.
     pub fn new(langs: Vec<LanguageInfo>) -> Self {
-        Self { langs }
+        Self { langs, frame: None }
+    }
+
+    /// Draw entries in the framed layout, `width` columns wide.
+    pub fn with_frame(mut self, width: usize) -> Self {
+        self.frame = Some(width);
+        self
     }
 
     fn name(&self, code: &LangCode) -> String {
@@ -67,6 +77,9 @@ impl Renderer {
     // ---- bilingual entry -------------------------------------------------
 
     pub fn bilingual(&self, e: &BilingualEntry) -> String {
+        if let Some(w) = self.frame {
+            return frame::bilingual(self, e, w);
+        }
         let mut o = String::new();
         headword_line(&mut o, &e.headword, &e.pronunciations);
         match_note(&mut o, e.match_kind, &e.query, &e.headword);
@@ -93,6 +106,9 @@ impl Renderer {
     // ---- monolingual definition -------------------------------------------
 
     pub fn definition(&self, e: &DefinitionEntry) -> String {
+        if let Some(w) = self.frame {
+            return frame::definition(self, e, w);
+        }
         let mut o = String::new();
         headword_line(&mut o, &e.headword, &e.pronunciations);
         let _ = writeln!(o, "{DIM}{}{DIM:#}", self.name(&e.lang));
@@ -122,6 +138,9 @@ impl Renderer {
     // ---- overview ----------------------------------------------------------
 
     pub fn overview(&self, ov: &Overview) -> String {
+        if let Some(w) = self.frame {
+            return frame::overview(self, ov, w);
+        }
         let mut o = String::new();
         for (i, card) in ov.cards.iter().enumerate() {
             match card {
@@ -296,6 +315,16 @@ fn headword_line(o: &mut String, headword: &str, prons: &[Pronunciation]) {
 /// `| BrE x, AmE y |`; one transcription carrying both accents is shown once
 /// without labels. Slashes are stripped. Empty when there is no IPA.
 pub fn ipa_text(prons: &[Pronunciation]) -> String {
+    let inner = ipa_inner(prons);
+    if inner.is_empty() {
+        inner
+    } else {
+        format!("| {inner} |")
+    }
+}
+
+/// The transcriptions of `ipa_text` without the surrounding bars.
+fn ipa_inner(prons: &[Pronunciation]) -> String {
     let mut parts: Vec<String> = Vec::new();
     for p in prons.iter().take(4) {
         let ipa = p.ipa.trim().trim_matches('/').trim();
@@ -317,11 +346,7 @@ pub fn ipa_text(prons: &[Pronunciation]) -> String {
             parts.push(item);
         }
     }
-    if parts.is_empty() {
-        String::new()
-    } else {
-        format!("| {} |", parts.join(", "))
-    }
+    parts.join(", ")
 }
 
 fn match_note(o: &mut String, kind: MatchKind, query: &str, headword: &str) {
@@ -396,15 +421,7 @@ fn bilingual_senses(o: &mut String, sec: &BilingualSection) {
         if !s.collocates.is_empty() {
             let _ = write!(line, "  {ITALIC}[{}]{ITALIC:#}", s.collocates.join(", "));
         }
-        let mut labels = s.labels.clone();
-        for t in &s.translations {
-            for l in &t.labels {
-                if !labels.contains(l) {
-                    labels.push(l.clone());
-                }
-            }
-        }
-        line.push_str(&labels_text(&labels, &s.domains));
+        line.push_str(&labels_text(&sense_labels(s), &s.domains));
         line.push(';');
         if s.origin == Origin::ReverseGloss {
             let _ = write!(line, "  {DIM}(from French entry){DIM:#}");
@@ -414,6 +431,19 @@ fn bilingual_senses(o: &mut String, sec: &BilingualSection) {
             example(o, ex, indent);
         }
     }
+}
+
+/// The sense's labels plus those of its translations, deduplicated.
+fn sense_labels(s: &BilingualSense) -> Vec<String> {
+    let mut labels = s.labels.clone();
+    for t in &s.translations {
+        for l in &t.labels {
+            if !labels.contains(l) {
+                labels.push(l.clone());
+            }
+        }
+    }
+    labels
 }
 
 /// `course f, élan m (in sport)`, words bold, gender dim italic.
@@ -436,22 +466,30 @@ fn translations_text(items: &[TranslationItem]) -> String {
 
 /// Register labels (one colour) then domains (another), each preceded by two spaces.
 fn labels_text(labels: &[String], domains: &[String]) -> String {
-    let mut s = String::new();
+    label_parts(labels, domains)
+        .into_iter()
+        .map(|(sep, text, style)| format!("{sep}{style}{text}{style:#}"))
+        .collect()
+}
+
+/// `(separator, text, style)` of each label shown.
+fn label_parts(labels: &[String], domains: &[String]) -> Vec<(&'static str, String, Style)> {
+    let mut v = Vec::new();
     let is_region = |l: &&String| l.chars().next().is_some_and(char::is_uppercase);
     for l in labels.iter().filter(|l| !is_region(l)).take(MAX_LABELS) {
-        let _ = write!(s, "  {REGISTER}{l}{REGISTER:#}");
+        v.push(("  ", l.clone(), REGISTER));
     }
     let regions: Vec<&String> = labels.iter().filter(is_region).collect();
     for l in regions.iter().take(MAX_REGIONS) {
-        let _ = write!(s, "  {REGISTER}{l}{REGISTER:#}");
+        v.push(("  ", (*l).clone(), REGISTER));
     }
     if regions.len() > MAX_REGIONS {
-        let _ = write!(s, " {REGISTER}…{REGISTER:#}");
+        v.push((" ", "…".to_owned(), REGISTER));
     }
     for d in domains.iter().take(MAX_DOMAINS) {
-        let _ = write!(s, "  {DOMAIN}{}{DOMAIN:#}", title_case(d));
+        v.push(("  ", title_case(d), DOMAIN));
     }
-    s
+    v
 }
 
 fn title_case(s: &str) -> String {
@@ -510,6 +548,10 @@ fn pad(s: &str, width: usize) -> String {
 /// The importer's attribution is a full notice; the footer only needs the
 /// short form (the notice itself is in `--about` and `--json`).
 fn pack_footer(attribution: &str) -> String {
+    format!("{DIM}{}{DIM:#}", pack_footer_text(attribution))
+}
+
+fn pack_footer_text(attribution: &str) -> String {
     let short = if attribution.chars().count() <= 100 && !attribution.is_empty() {
         attribution.to_owned()
     } else {
@@ -519,17 +561,21 @@ fn pack_footer(attribution: &str) -> String {
         }
         parts.join(" · ")
     };
-    format!("{DIM}{short} · qamus --about{DIM:#}")
+    format!("{short} · qamus --about")
 }
 
 fn rest_footer(p: &Provenance) -> String {
+    format!("{DIM}{}{DIM:#}", rest_footer_text(p))
+}
+
+fn rest_footer_text(p: &Provenance) -> String {
     let age = human_age(now_unix().saturating_sub(p.fetched_at));
     let freshness = match (p.cached, p.stale) {
         (_, true) => format!("offline — showing cached copy from {age} ago"),
         (true, false) => format!("cached {age} ago"),
         (false, _) => "fetched just now".into(),
     };
-    format!("{DIM}Source: en.wiktionary.org (CC BY-SA 4.0) · {freshness}{DIM:#}")
+    format!("Source: en.wiktionary.org (CC BY-SA 4.0) · {freshness}")
 }
 
 fn human_age(secs: i64) -> String {
