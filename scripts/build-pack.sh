@@ -31,7 +31,7 @@ TBDIR="$WORK/tatoeba"
 
 fetch() { # url dest
   echo ">> download $1"
-  curl -fL -A "$UA" -C - --retry 5 --retry-all-errors -o "$2" "$1"
+  curl -fsSL -A "$UA" -C - --retry 30 --retry-delay 20 --retry-all-errors -o "$2" "$1"
 }
 
 # Last-Modified of a URL as YYYY.MM.DD (empty when unavailable).
