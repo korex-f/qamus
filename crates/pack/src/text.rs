@@ -368,7 +368,7 @@ pub fn pos_label(pos: &str) -> String {
     .replace('_', " ")
 }
 
-/// Split an English line's senses into sections (see CLAUDE.md "Importer"):
+/// Split an English line's senses into sections (see AGENTS.md "Importer"):
 /// verbs by transitive/intransitive tags (both or neither → "verb"), nouns by
 /// `in-plural`. Sections are ordered by first appearance.
 pub fn plan_sections(pos: &str, senses: &[Sense]) -> Vec<SectionPlan> {

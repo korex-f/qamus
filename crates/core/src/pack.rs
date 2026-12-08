@@ -3,7 +3,7 @@
 //!
 //! The schema is `migrations/pack/0001_init.sql`, exposed as
 //! [`PACK_SCHEMA_SQL`] so the importer creates packs with the identical
-//! schema. See CLAUDE.md ("Pack schema") for the semantics of `origin` and
+//! schema. See AGENTS.md ("Pack schema") for the semantics of `origin` and
 //! `matched`.
 
 use std::collections::{BTreeMap, HashMap, HashSet};

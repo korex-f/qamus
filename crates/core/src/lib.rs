@@ -1,7 +1,7 @@
 //! qamus-core: lookup, cache and normalization for the qamus dictionary.
 //!
 //! Front-ends (CLI, TUI, GTK, Walker) talk only to [`Dictionary`]; no lookup
-//! logic lives in UI code. See CLAUDE.md for the architecture.
+//! logic lives in UI code. See AGENTS.md for the architecture.
 //!
 //! ```no_run
 //! use qamus_core::{Cache, Dictionary, LookupOptions, WiktionarySource, default_langs};

@@ -113,7 +113,7 @@ On a terminal, long output goes through `$PAGER` (default `less -FRX`, which exi
 }
 ```
 
-(abridged: real output also has `pronunciations`, `forms`, `examples`, `pack` and more). Exit codes: `0` found, `1` not found (`{"schema":2,"found":false,"query":…}`), `2` error (`{"schema":2,"found":false,"error":{"kind","message"}}` on stdout). Optional fields may be added at any time; renaming, removing or retyping a field bumps `schema`. The full contract is in [CLAUDE.md](CLAUDE.md#json-contract-v2).
+(abridged: real output also has `pronunciations`, `forms`, `examples`, `pack` and more). Exit codes: `0` found, `1` not found (`{"schema":2,"found":false,"query":…}`), `2` error (`{"schema":2,"found":false,"error":{"kind","message"}}` on stdout). Optional fields may be added at any time; renaming, removing or retyping a field bumps `schema`. The full contract is in [AGENTS.md](AGENTS.md#json-contract-v2).
 
 ## How entries are built, and the limits
 
@@ -124,7 +124,7 @@ On a terminal, long output goes through `$PAGER` (default `less -FRX`, which exi
 - Coverage is uneven: Wiktionary has far fewer translations than senses ("run" has 112 senses and only a dozen French translations).
 - The pack keeps only words that have translations. Other words fall back to online Wiktionary definitions.
 
-`origin` and `matched` in the JSON mark every derived item. Details are in [CLAUDE.md](CLAUDE.md).
+`origin` and `matched` in the JSON mark every derived item. Details are in [AGENTS.md](AGENTS.md).
 
 ## Building the data pack (maintainers)
 

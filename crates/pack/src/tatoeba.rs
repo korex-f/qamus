@@ -1,5 +1,5 @@
 //! Pass 3: Tatoeba example pairs, matched to headwords and translations.
-//! Streaming and memory-bounded; see CLAUDE.md ("Tatoeba") for the rules.
+//! Streaming and memory-bounded; see AGENTS.md ("Tatoeba") for the rules.
 
 use std::collections::{HashMap, HashSet};
 use std::fs::File;

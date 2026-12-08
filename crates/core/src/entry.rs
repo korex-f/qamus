@@ -46,7 +46,7 @@ pub struct TranslationItem {
     pub note: Option<String>,
 }
 
-/// Where a translation group came from (see CLAUDE.md, "Pack schema").
+/// Where a translation group came from (see AGENTS.md, "Pack schema").
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Origin {

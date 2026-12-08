@@ -1,12 +1,12 @@
 # Roadmap
 
-Scope: an English↔French contextual bilingual dictionary (Oxford-Hachette style) with a Spotlight-like overview. Kaikki offline packs are the primary source, with Tatoeba examples. Wiktionary REST is a definitions-only fallback. Languages are data-driven. See CLAUDE.md for the design.
+Scope: an English↔French contextual bilingual dictionary (Oxford-Hachette style) with a Spotlight-like overview. Kaikki offline packs are the primary source, with Tatoeba examples. Wiktionary REST is a definitions-only fallback. Languages are data-driven. See AGENTS.md for the design.
 
 ## Done
 - **Phase 1: online REST CLI.** Cargo workspace, CI, dual MIT/Apache-2.0. `qamus-core` with a `Source` trait, Wiktionary REST and wikitext translations, and a SQLite cache with TTL. `qamus` CLI with `lookup`, `translate`, `cache stats|clear` and a stable `--json` contract. Draft AUR PKGBUILD.
 
 ## Now (revised plan, steps 0–7)
-- [x] 0. Docs: CLAUDE.md and ROADMAP.md describe the new scope.
+- [x] 0. Docs: CLAUDE.md (now AGENTS.md) and ROADMAP.md describe the new scope.
 - [x] 1. Core refactor: `LangCode`, generic normalization, remove the Arabic, bidi, `--fold` and wikitext code, slim the REST cache (migrations restart at 0001).
 - [x] 2. Pack schema, models and reader: `BilingualEntry` / `Overview` assembly from SQLite, tested on a tiny hand-built pack.
 - [x] 3. `crates/pack` (`qamus-pack`) Kaikki importer, tested on trimmed real fixtures (run, courir, maison, course, passer).

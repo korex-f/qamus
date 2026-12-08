@@ -1,5 +1,5 @@
 //! Parser tests against saved live API responses (no network).
-//! Refresh fixtures with the commands in CLAUDE.md ("Fixtures").
+//! Refresh fixtures with the commands in AGENTS.md ("Fixtures").
 
 use qamus_core::LangCode;
 use qamus_core::source::wiktionary::parse_definitions;

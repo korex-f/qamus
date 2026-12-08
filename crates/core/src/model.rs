@@ -1,6 +1,6 @@
 //! Data model shared by every source, the cache and all front-ends.
 //!
-//! The `Serialize` impls here *are* the `--json` contract (see CLAUDE.md):
+//! The `Serialize` impls here *are* the `--json` contract (see AGENTS.md):
 //! renaming or removing a field requires bumping [`JSON_SCHEMA_VERSION`].
 
 use std::fmt;

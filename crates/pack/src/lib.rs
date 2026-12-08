@@ -1,5 +1,5 @@
 //! qamus-pack: builds the en-fr data pack from Kaikki (wiktextract) dumps.
-//! A maintainer tool; it is not part of the `qamus` CLI. See CLAUDE.md
+//! A maintainer tool; it is not part of the `qamus` CLI. See AGENTS.md
 //! ("Importer") for the algorithms.
 
 pub mod common;
@@ -23,7 +23,7 @@ use common::{InputStats, ReverseIndex, record_stub};
 use db::{COMMIT_EVERY, Db};
 use kaikki::Entry;
 
-/// Kaikki citation required by CLAUDE.md ("Licensing").
+/// Kaikki citation required by AGENTS.md ("Licensing").
 pub const ATTRIBUTION: &str = "Dictionary data: Wiktionary contributors (https://en.wiktionary.org), \
 licensed CC BY-SA 4.0, extracted by Wiktextract and distributed by Kaikki (https://kaikki.org). \
 Citation: Tatu Ylonen, \"Wiktextract: Wiktionary as Machine-Readable Structured Data\", \
