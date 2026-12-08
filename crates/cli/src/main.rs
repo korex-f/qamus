@@ -5,6 +5,7 @@ mod out;
 mod progress;
 mod render;
 mod shellgen;
+mod wrap;
 
 use std::ffi::OsString;
 use std::io::{IsTerminal, Write};
@@ -12,7 +13,7 @@ use std::process::ExitCode;
 
 use anyhow::Context;
 use clap::{Args, CommandFactory, Parser, Subcommand, ValueEnum};
-use out::ColorWhen;
+use out::{ColorWhen, StyleWhen};
 use qamus_core::{
     Cache, Dictionary, Error, InstallSource, JSON_SCHEMA_VERSION, LangCode, Pack, SourceError,
     WiktionarySource, default_langs, known_langs, paths,
@@ -79,6 +80,12 @@ struct GlobalArgs {
     #[arg(long, value_enum, default_value_t = ColorArg::Auto, global = true)]
     color: ColorArg,
 
+    /// Layout: `full` draws a bat-style frame, `plain` is the unframed text
+    /// for scripts, `auto` picks full on a terminal and plain when piped.
+    /// Defaults to $QAMUS_STYLE, else auto.
+    #[arg(long, value_enum, global = true)]
+    style: Option<StyleArg>,
+
     /// Never pipe the output through a pager.
     #[arg(long, global = true)]
     no_pager: bool,
@@ -99,6 +106,30 @@ impl From<ColorArg> for ColorWhen {
             ColorArg::Never => ColorWhen::Never,
         }
     }
+}
+
+#[derive(Clone, Copy, ValueEnum)]
+enum StyleArg {
+    Auto,
+    Full,
+    Plain,
+}
+
+impl From<StyleArg> for StyleWhen {
+    fn from(s: StyleArg) -> Self {
+        match s {
+            StyleArg::Auto => StyleWhen::Auto,
+            StyleArg::Full => StyleWhen::Full,
+            StyleArg::Plain => StyleWhen::Plain,
+        }
+    }
+}
+
+/// `--style`, else `$QAMUS_STYLE` (an unknown value is ignored), else auto.
+fn resolve_style(flag: Option<StyleArg>, env: Option<&str>) -> StyleWhen {
+    flag.map(StyleWhen::from)
+        .or_else(|| env.and_then(StyleWhen::parse))
+        .unwrap_or(StyleWhen::Auto)
 }
 
 #[derive(Subcommand)]
@@ -247,9 +278,9 @@ fn normalize_args(args: Vec<OsString>, subcommands: &[String], langs: &[String])
     let mut i = 0;
     while i < args.len() {
         let a = args[i].to_string_lossy();
-        if a == "--color" {
+        if a == "--color" || a == "--style" {
             i += 2;
-        } else if a.starts_with("--color=") || a == "--no-pager" {
+        } else if a.starts_with("--color=") || a.starts_with("--style=") || a == "--no-pager" {
             i += 1;
         } else {
             let known = matches!(&*a, "-h" | "--help" | "-V" | "--version" | "--about")
@@ -271,11 +302,28 @@ const FAILURE: u8 = 2;
 #[derive(Clone, Copy)]
 struct Output {
     color: ColorWhen,
+    style: StyleWhen,
     no_pager: bool,
     json: bool,
 }
 
 impl Output {
+    /// Whether text entries are drawn in the frame.
+    fn framed(&self) -> bool {
+        !self.json && out::use_frame(self.style, std::io::stdout().is_terminal())
+    }
+
+    /// A renderer for the chosen layout. The width is decided here, before
+    /// any pager starts, so it is the real terminal's.
+    fn renderer(&self, langs: Vec<qamus_core::LanguageInfo>) -> Renderer {
+        let r = Renderer::new(langs);
+        if self.framed() {
+            r.with_frame(out::terminal_width())
+        } else {
+            r
+        }
+    }
+
     /// Render-then-write: decide colour, strip when plain, page if wanted.
     fn print(&self, text: String) -> anyhow::Result<()> {
         let color = out::color_for_stdout(self.color);
@@ -295,6 +343,10 @@ fn main() -> ExitCode {
     }
     let mut output = Output {
         color,
+        style: resolve_style(
+            cli.global.style,
+            std::env::var("QAMUS_STYLE").ok().as_deref(),
+        ),
         no_pager: cli.global.no_pager,
         json: false,
     };
@@ -357,7 +409,7 @@ fn lookup(args: LookupArgs, output: &Output) -> anyhow::Result<u8> {
     for p in dict.packs() {
         langs.extend(p.languages()?);
     }
-    let r = Renderer::new(langs);
+    let r = output.renderer(langs);
     let lang = args.lang;
 
     if let Some(to) = args.to {

@@ -25,6 +25,8 @@ clap_mangen.workspace = true
 anstream.workspace = true
 anstyle.workspace = true
 anyhow.workspace = true
+unicode-width.workspace = true
+terminal_size.workspace = true
 
 [lints]
 workspace = true

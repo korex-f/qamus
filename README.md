@@ -98,6 +98,7 @@ Without a pack, `qamus <word>` still shows definitions fetched from Wiktionary (
 | `--json` | Machine-readable output (see below) |
 | `--no-pager` | Never use a pager |
 | `--color auto\|always\|never` | Colour control |
+| `--style auto\|full\|plain` | `full` draws a bat-style frame, `plain` is unframed text for scripts; `auto` frames on a terminal (env `QAMUS_STYLE`) |
 | `--refresh` | Ignore the online cache and refetch (online definitions only) |
 | `--about` | Version, licences, installed data, credits and paths |
 | `qamus data install\|list\|remove` | Manage data packs (`list` takes `--json`) |

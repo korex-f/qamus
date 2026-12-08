@@ -438,3 +438,339 @@ fn regional_labels_are_capped_with_an_ellipsis() {
     );
     assert!(!text.contains("Ohio"));
 }
+
+// ---- framed layout (width 60, colour off) ------------------------------------------
+
+fn framed(width: usize) -> Renderer {
+    Renderer::new(vec![]).with_frame(width)
+}
+
+/// Every line of a frame is at most `width` columns wide.
+fn assert_fits(text: &str, width: usize) {
+    for l in text.lines() {
+        assert!(wrap::width(l) <= width, "{} cols: {l:?}", wrap::width(l));
+    }
+}
+
+fn rule(joint: char) -> String {
+    format!("{}{joint}{}", "─".repeat(7), "─".repeat(52))
+}
+
+#[test]
+fn frame_rules_gutter_and_header_for_a_bilingual_entry() {
+    let text = plain(framed(60).bilingual(&run_entry()));
+    assert_fits(&text, 60);
+    let lines: Vec<&str> = text.lines().collect();
+    assert_eq!(lines[0], rule('┬'));
+    assert_eq!(
+        lines[1],
+        format!(
+            "       │ run  BrE rʌn, AmE rən{}English → French",
+            " ".repeat(14)
+        )
+    );
+    assert_eq!(lines[2], rule('┼'));
+    assert_eq!(lines[3], "   A   │ noun");
+    assert_eq!(lines[4], "       │");
+    assert_eq!(lines[5], "   1   │ (act or period of running)  course f");
+    assert_eq!(lines[6], "       │   ▸ a two-mile run");
+    assert_eq!(lines[7], "       │     une course de deux miles");
+    assert!(text.contains("   2   │ (flight)  en fuite, en cavale  informal\n"));
+    // section break, forms on the POS line, then numbering restarts
+    assert!(text.contains(&format!(
+        "{}\n   B   │ transitive verb  prét ran · pp run\n",
+        rule('┼')
+    )));
+    // 52 columns of text in a 51-column content area: the domain wraps
+    assert!(
+        text.contains("   1   │ (cover by running)  courir  [race, distance]\n       │ Sports\n")
+    );
+    assert!(text.contains(&format!(
+        "{}\n       │ More examples\n       │   ▸ I run daily.",
+        rule('┼')
+    )));
+    // closing rule, then the footer below it (wrapped to the width)
+    let n = lines.len();
+    assert_eq!(lines[n - 3], rule('┴'));
+    assert_eq!(
+        lines[n - 2],
+        "  Wiktionary via Kaikki (CC BY-SA 4.0) · Tatoeba (CC BY 2.0"
+    );
+    assert_eq!(lines[n - 1], "  FR) · qamus --about");
+}
+
+#[test]
+fn long_indicator_and_translations_wrap_with_a_hanging_indent() {
+    let mut e = entry("serendipity", "en", "fr");
+    e.sections.push(BilingualSection {
+        pos: "noun".into(),
+        pos_label: "noun".into(),
+        forms: vec![],
+        senses: vec![sense(
+            Some("fortunate discovery made by accident or chance"),
+            vec![
+                item("heureux hasard", Some("m")),
+                item("sérendipité", Some("f")),
+                item("découverte fortuite", Some("f")),
+            ],
+            Origin::Table,
+        )],
+    });
+    let text = plain(framed(60).bilingual(&e));
+    assert_fits(&text, 60);
+    assert!(
+        text.contains(
+            "   1   │ (fortunate discovery made by accident or chance)\n\
+             \x20      │ heureux hasard m, sérendipité f, découverte\n\
+             \x20      │ fortuite f\n"
+        ),
+        "{text}"
+    );
+}
+
+#[test]
+fn example_lines_wrap_under_the_text_and_the_tatoeba_tag_aligns_right() {
+    let mut e = entry("run", "en", "fr");
+    let mut s = sense(None, vec![item("courir", None)], Origin::Table);
+    s.examples = vec![
+        // short: the tag fits on the first line, flush right
+        ex("Tom runs.", "Tom court.", ExampleSource::Tatoeba),
+        // long: no room for the tag, it trails the text; lines hang under the text
+        ex(
+            "Every morning before breakfast she runs along the river with her dog",
+            "Chaque matin avant le petit-déjeuner elle court le long de la rivière avec son chien",
+            ExampleSource::Tatoeba,
+        ),
+        // both lines full: the tag trails on a line of its own
+        ex(
+            &format!("{} {}", "x".repeat(47), "y".repeat(45)),
+            "z",
+            ExampleSource::Tatoeba,
+        ),
+    ];
+    e.sections.push(BilingualSection {
+        pos: "verb".into(),
+        pos_label: "verb".into(),
+        forms: vec![],
+        senses: vec![s],
+    });
+    let text = plain(framed(60).bilingual(&e));
+    assert_fits(&text, 60);
+    // content width is 51: "  ▸ Tom runs." (13) + padding + "Tatoeba" (7)
+    assert!(
+        text.contains(&format!(
+            "       │   ▸ Tom runs.{}Tatoeba\n",
+            " ".repeat(31)
+        )),
+        "{text}"
+    );
+    assert!(text.contains("       │     Tom court.\n"), "{text}");
+    // the first line is full, so the tag goes flush right on the last text line
+    let wrapped = format!(
+        "       │   ▸ Every morning before breakfast she runs along\n\
+         \x20      │     the river with her dog{}Tatoeba\n\
+         \x20      │     Chaque matin avant le petit-déjeuner elle court\n\
+         \x20      │     le long de la rivière avec son chien\n",
+        " ".repeat(18)
+    );
+    assert!(text.contains(&wrapped), "{text}");
+    assert!(
+        text.contains(&format!(
+            "       │   ▸ {}\n       │     {}\n       │     (Tatoeba)\n",
+            "x".repeat(47),
+            "y".repeat(45)
+        )),
+        "{text}"
+    );
+}
+
+#[test]
+fn from_french_entry_tag_aligns_right_when_it_fits() {
+    let text = plain(framed(60).bilingual(&run_entry()));
+    let tagged = text
+        .lines()
+        .find(|l| l.contains("foulée"))
+        .expect("reverse gloss line");
+    assert!(tagged.starts_with("   3   │ foulée f"), "{tagged}");
+    assert!(tagged.ends_with("from French entry"), "{tagged}");
+    assert_eq!(wrap::width(tagged), 60);
+    // too narrow: it trails in parentheses
+    let mut e = entry("run", "en", "fr");
+    e.sections.push(BilingualSection {
+        pos: "noun".into(),
+        pos_label: "noun".into(),
+        forms: vec![],
+        senses: vec![sense(
+            None,
+            vec![item("une très longue traduction", None)],
+            Origin::ReverseGloss,
+        )],
+    });
+    let text = plain(framed(40).bilingual(&e));
+    assert_fits(&text, 40);
+    assert!(text.contains("(from French entry)"), "{text}");
+}
+
+#[test]
+fn inflection_note_and_header_alignment() {
+    let mut e = run_entry();
+    e.query = "ran".into();
+    e.match_kind = MatchKind::Inflection;
+    e.pronunciations = vec![Pronunciation {
+        ipa: "/ɹʌn/".into(),
+        accents: vec!["BrE".into(), "AmE".into()],
+    }];
+    let text = plain(framed(60).bilingual(&e));
+    let lines: Vec<&str> = text.lines().collect();
+    assert!(lines[1].starts_with("       │ run  ɹʌn "), "{}", lines[1]);
+    assert!(lines[1].ends_with("English → French"));
+    assert_eq!(wrap::width(lines[1]), 60);
+    assert_eq!(lines[2], "       │ “ran” is an inflected form of run");
+}
+
+#[test]
+fn direction_moves_to_the_next_line_when_the_header_is_too_long() {
+    let mut e = entry("antidisestablishmentarianism", "en", "fr");
+    e.pronunciations = vec![Pronunciation {
+        ipa: "/ˌæn.ti.dɪs.ɪˌstæb.lɪʃ.mənˈtɛə.ɹi.ə.nɪ.zəm/".into(),
+        accents: vec!["BrE".into(), "AmE".into()],
+    }];
+    e.sections.push(BilingualSection {
+        pos: "noun".into(),
+        pos_label: "noun".into(),
+        forms: vec![],
+        senses: vec![sense(None, vec![item("x", None)], Origin::Table)],
+    });
+    let text = plain(framed(60).bilingual(&e));
+    assert_fits(&text, 60);
+    assert!(text.contains("\n       │ English → French\n"), "{text}");
+}
+
+#[test]
+fn frame_overview() {
+    let ov = Overview {
+        schema: 2,
+        query: "run".into(),
+        cards: vec![
+            Card::Definition {
+                lang: code("en"),
+                headword: "run".into(),
+                pronunciations: vec![],
+                senses: vec![CardSense {
+                    pos_label: "noun".into(),
+                    gloss: "An act of running.".into(),
+                    labels: vec![],
+                }],
+            },
+            Card::Synonyms {
+                lang: code("en"),
+                words: vec!["sprint".into(), "dash".into()],
+            },
+            Card::Translation {
+                source_lang: code("en"),
+                target_lang: code("fr"),
+                senses: vec![CardTranslation {
+                    pos_label: "noun".into(),
+                    indicator: Some("act".into()),
+                    translations: vec![item("foulée", Some("f"))],
+                }],
+            },
+        ],
+        more: vec!["--fr".into(), "--def".into()],
+        notice: Some("No offline data installed".into()),
+    };
+    let text = plain(framed(60).overview(&ov));
+    assert_fits(&text, 60);
+    let expected = [
+        rule('┬'),
+        format!("       │ run{}English", " ".repeat(41)),
+        rule('┼'),
+        "  def  │ noun  An act of running.".to_string(),
+        rule('┼'),
+        "  syn  │ sprint, dash".to_string(),
+        rule('┼'),
+        "  →fr  │ noun  (act)  foulée f".to_string(),
+        rule('┼'),
+        "       │ No offline data installed".to_string(),
+        "       │ More: --fr  --def".to_string(),
+        rule('┴'),
+    ]
+    .join("\n")
+        + "\n";
+    assert_eq!(text, expected);
+}
+
+#[test]
+fn frame_definition_with_subsenses_and_synonyms() {
+    let leaf = |g: &str| DefinitionSense {
+        gloss: g.into(),
+        labels: vec![],
+        domains: vec![],
+        qualifier: None,
+        examples: vec![],
+        subsenses: vec![],
+    };
+    let mut first = leaf("To move swiftly on foot.");
+    first.subsenses = vec![leaf("To go at a fast pace."), leaf("To flee.")];
+    first.examples = vec![ex("I run.", "Je cours.", ExampleSource::Wiktionary)];
+    let d = DefinitionEntry {
+        schema: 2,
+        query: "run".into(),
+        headword: "run".into(),
+        lang: code("en"),
+        match_kind: MatchKind::Exact,
+        pronunciations: vec![],
+        sections: vec![DefinitionSection {
+            pos: "verb".into(),
+            pos_label: "verb".into(),
+            forms: vec![],
+            senses: vec![first, leaf("To manage.")],
+            synonyms: vec!["sprint".into(), "dash".into()],
+        }],
+        pack: None,
+        source: "wiktionary".into(),
+        provenance: Some(Provenance {
+            source: "wiktionary".into(),
+            cached: false,
+            stale: false,
+            fetched_at: qamus_core::cache::now_unix(),
+        }),
+    };
+    let text = plain(framed(60).definition(&d));
+    assert_fits(&text, 60);
+    let lines: Vec<&str> = text.lines().collect();
+    assert!(lines[1].ends_with("Definition · English"), "{}", lines[1]);
+    assert_eq!(lines[3], "   A   │ verb");
+    assert_eq!(lines[5], "   1   │ To move swiftly on foot.");
+    assert_eq!(lines[6], "       │   ▸ I run.");
+    assert_eq!(lines[7], "       │     Je cours.");
+    assert_eq!(lines[8], "       │   a  To go at a fast pace.");
+    assert_eq!(lines[9], "       │   b  To flee.");
+    assert_eq!(lines[10], "   2   │ To manage.");
+    assert_eq!(lines[11], "       │ Synonyms: sprint, dash");
+    // REST provenance goes below the closing rule
+    let close = lines
+        .iter()
+        .position(|l| l.starts_with("───────┴"))
+        .unwrap();
+    assert!(lines[close + 1].starts_with("  Source: en.wiktionary.org"));
+}
+
+#[test]
+fn style_flag_and_env_resolution() {
+    assert_eq!(
+        resolve_style(Some(StyleArg::Full), Some("plain")),
+        StyleWhen::Full
+    );
+    assert_eq!(resolve_style(None, Some("plain")), StyleWhen::Plain);
+    assert_eq!(resolve_style(None, Some("bogus")), StyleWhen::Auto);
+    assert_eq!(resolve_style(None, None), StyleWhen::Auto);
+    assert_eq!(
+        run(&["--style", "full", "maison"]),
+        ["--style", "full", "lookup", "maison"]
+    );
+    assert_eq!(
+        run(&["--style=plain", "maison"]),
+        ["--style=plain", "lookup", "maison"]
+    );
+}

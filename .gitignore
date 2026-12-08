@@ -8,3 +8,4 @@ packaging/aur/*/pkg/
 packaging/aur/*/*.tar.*
 packaging/aur/*/qamus/
 /build/
+/.claude/
