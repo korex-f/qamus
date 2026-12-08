@@ -281,3 +281,55 @@ fn json_shape() {
     assert_eq!(v["cards"][2]["kind"], "translation");
     assert_eq!(v["cards"][2]["target_lang"], "fr");
 }
+
+fn pr(ipa: &str, accents: &[&str]) -> Pronunciation {
+    Pronunciation {
+        ipa: ipa.to_owned(),
+        accents: accents.iter().map(|a| (*a).to_owned()).collect(),
+    }
+}
+
+#[test]
+fn pronunciations_one_per_accent_phonemic_first() {
+    use super::reduce_pronunciations as red;
+    // serendipity: the phonetic AmE variant and the BrE-only duplicate go.
+    let out = red(vec![
+        pr("/ˌsɛɹ.ənˈdɪp.ɪ.ti/", &["BrE", "AmE"]),
+        pr("/ˌsɛɹ.ɛnˈdɪp.ɪ.ti/", &["BrE"]),
+        pr("[ˌsɛɹ.ənˈdɪp.ɪ.ɾi]", &["AmE"]),
+    ]);
+    assert_eq!(out, [pr("/ˌsɛɹ.ənˈdɪp.ɪ.ti/", &["BrE", "AmE"])]);
+    // run keeps its single entry.
+    assert_eq!(
+        red(vec![pr("/ɹʌn/", &["BrE", "AmE"])]),
+        [pr("/ɹʌn/", &["BrE", "AmE"])]
+    );
+    // separate RP and GA both stay; phonetic comes after phonemic.
+    let out = red(vec![
+        pr("[tɛst]", &["BrE"]),
+        pr("/tɛst/", &["BrE"]),
+        pr("/tɛst/x", &["AmE"]),
+    ]);
+    assert_eq!(out, [pr("/tɛst/", &["BrE"]), pr("/tɛst/x", &["AmE"])]);
+    // only the new accents of a partly covered entry are kept.
+    let out = red(vec![pr("/a/", &["BrE"]), pr("/b/", &["BrE", "AmE"])]);
+    assert_eq!(out, [pr("/a/", &["BrE"]), pr("/b/", &["AmE"])]);
+}
+
+#[test]
+fn pronunciations_untagged_kept_only_without_tagged() {
+    use super::reduce_pronunciations as red;
+    let m = vec![pr("/mɛ.zɔ̃/", &[]), pr("/mɛ.zõ/", &[])];
+    assert_eq!(red(m.clone()), m);
+    let many = vec![
+        pr("/a/", &[]),
+        pr("/b/", &[]),
+        pr("/c/", &[]),
+        pr("/d/", &[]),
+    ];
+    assert_eq!(red(many).len(), 3);
+    assert_eq!(
+        red(vec![pr("/a/", &[]), pr("/b/", &["BrE"])]),
+        [pr("/b/", &["BrE"])]
+    );
+}

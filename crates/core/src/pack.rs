@@ -781,7 +781,45 @@ fn normalize_accent(raw: &str) -> String {
     }
 }
 
-/// Union of the sections' transcriptions, deduplicated by IPA, in order.
+/// Most untagged transcriptions shown when no entry carries an accent.
+const MAX_UNTAGGED_IPA: usize = 3;
+
+/// Reduce a deduplicated union of transcriptions to what is worth showing:
+/// phonemic `/…/` before phonetic `[…]`; with accent tags, one entry per
+/// accent (an entry is kept only for accents not yet covered, and shows only
+/// those); without any tagged entry, at most `MAX_UNTAGGED_IPA` untagged ones.
+fn reduce_pronunciations(all: Vec<Pronunciation>) -> Vec<Pronunciation> {
+    let (mut phonemic, phonetic): (Vec<_>, Vec<_>) = all
+        .into_iter()
+        .partition(|p| p.ipa.trim_start().starts_with('/'));
+    phonemic.extend(phonetic);
+    let mut out: Vec<Pronunciation> = Vec::new();
+    if phonemic.iter().any(|p| !p.accents.is_empty()) {
+        let mut covered: Vec<String> = Vec::new();
+        for p in phonemic {
+            let new: Vec<String> = p
+                .accents
+                .into_iter()
+                .filter(|a| !covered.contains(a))
+                .collect();
+            if new.is_empty() {
+                continue;
+            }
+            covered.extend(new.iter().cloned());
+            out.push(Pronunciation {
+                ipa: p.ipa,
+                accents: new,
+            });
+        }
+    } else {
+        out = phonemic;
+        out.truncate(MAX_UNTAGGED_IPA);
+    }
+    out
+}
+
+/// Union of the sections' transcriptions, deduplicated by IPA, in order,
+/// then reduced by `reduce_pronunciations`.
 fn pronunciations(sections: &[SectionRow]) -> Result<Vec<Pronunciation>, Error> {
     let mut out: Vec<Pronunciation> = Vec::new();
     for sec in sections {
@@ -800,5 +838,5 @@ fn pronunciations(sections: &[SectionRow]) -> Result<Vec<Pronunciation>, Error> 
             }
         }
     }
-    Ok(out)
+    Ok(reduce_pronunciations(out))
 }
