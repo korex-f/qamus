@@ -1,47 +1,56 @@
-# AUR `qamus`: packaging notes (draft)
+# AUR `qamus`: packaging notes
 
 This PKGBUILD builds the `qamus` binary from a source tag, following the
 [Arch Rust package guidelines](https://wiki.archlinux.org/title/Rust_package_guidelines).
 
-## Before the first publish
+## Remaining publish steps
 
-1. Tag a release: `git tag -s v0.1.0 && git push --tags`.
-2. Replace `sha256sums=('SKIP')` with the real checksum: `updpkgsums`.
-3. Fill in the `# Maintainer:` line with a contact address.
-4. Build cleanly in a chroot: `extra-x86_64-build` (devtools), or at least
-   `makepkg -sci` in a fresh clone.
-5. Generate metadata: `makepkg --printsrcinfo > .SRCINFO` (commit both files
-   to the AUR repo `ssh://aur@aur.archlinux.org/qamus.git`).
+1. Fill in the `# Maintainer:` line with a contact address.
+2. Tag a release and push the tag: `git tag -s v0.1.0 && git push origin v0.1.0`.
+3. Replace `sha256sums=('SKIP')` with the real checksum: `updpkgsums`.
+4. Generate metadata: `makepkg --printsrcinfo > .SRCINFO`.
+5. Run `namcap PKGBUILD` and `namcap qamus-0.1.0-1-x86_64.pkg.tar.zst`.
+6. Push `PKGBUILD` and `.SRCINFO` to `ssh://aur@aur.archlinux.org/qamus.git`.
 
 ## namcap
 
-`namcap` is not installed on the dev machine yet (`sudo pacman -S namcap`). Run:
-
-```sh
-namcap PKGBUILD
-namcap qamus-0.1.0-1-x86_64.pkg.tar.zst
-```
-
-What to expect / check:
+`namcap` is not installed on the dev machine yet (`sudo pacman -S namcap`).
 
 - **license**: `MIT OR Apache-2.0` is a valid SPDX expression, which pacman
   supports (RFC 0016). Both texts are installed to `/usr/share/licenses/qamus/`.
-  MIT has to be installed anyway, because it embeds the copyright line.
-- **depends**: the binary links only `glibc` and `libgcc_s` (`gcc-libs`).
-  SQLite is compiled in (`rusqlite` `bundled` feature) and TLS is rustls, so
-  there is **no** `sqlite` or `openssl` dependency. If namcap says
-  `gcc-libs` is not needed, keep it anyway. That warning is a known false
-  positive for Rust binaries that unwind.
-- **makedepends**: `cargo` (provided by `rust` or `rustup`). A C compiler for
-  bundled SQLite comes from `base-devel`, which is assumed.
+- **depends**: the binary links only libc, libm and `libgcc_s`. On Arch the
+  `libgcc_s` library now comes from the split `libgcc` package, not `gcc-libs`.
+  With `depends=('libgcc' 'glibc')` namcap should be clean. SQLite is compiled
+  in (`rusqlite` `bundled`). TLS is rustls with the C crypto from `aws-lc-sys`,
+  which is built from source and statically linked. It is not openssl, so there
+  is no runtime dependency for it.
+- **makedepends**: `cargo` (provided by `rust` or `rustup`). The C compiler for
+  bundled SQLite and aws-lc-sys comes from `base-devel`, which is assumed.
 - **ELF files outside /usr/lib**: none expected.
-- **LTO**: `[profile.release]` sets `lto = "thin"`. makepkg's `!lto` option is
-  not needed because Cargo controls LTO for Rust code. Add `options=('!lto')`
-  only if the bundled C object fails to link under makepkg's global LTO
-  flags.
 
-## Related packages (later phases, see ROADMAP.md)
+## LTO
 
-- `qamus-bin`: prebuilt binaries from GitHub Releases (Phase 6).
-- `qamus-gtk`: GTK4 app (Phase 4).
-- `qamus-omarchy`: Walker/Elephant provider + Hyprland keybind (Phase 3).
+`options=('!lto')` is required. makepkg's global `-flto` turned the
+`aws-lc-sys` C objects (rustls uses aws-lc-rs) into LTO bitcode, and the Rust
+link then failed with undefined `aws_lc_0_47_0_*` symbols.
+
+## Tested (2026-12-08)
+
+- Built with makepkg from a `git archive --prefix=qamus-0.1.0/` tarball of
+  HEAD, which mimics the GitHub tag archive. It took about 5 minutes, with all
+  workspace tests passing in `check()`.
+- The package is 3.2 MB (7.1 MiB installed): `/usr/bin/qamus`, the README and
+  both licences. A `qamus-debug` split package is created only if the
+  user's makepkg.conf enables debug.
+- The binary links only libc, libm and libgcc_s.
+- Installed with `pacman -U` on Arch/Omarchy.
+- `qamus data install en-fr` from the published `packs` release worked, but
+  took 24 minutes on a 54 KB/s connection. That prompted the progress display.
+- Lookups, the pager (`less -FRX` on a TTY), NO_COLOR, piped output, `--json`,
+  exit codes, `--about` and `cache stats` all passed.
+
+## Related packages
+
+Planned, see "Next" in ROADMAP.md: `qamus-bin` (prebuilt binaries from GitHub
+Releases), `qamus-gtk` (GTK4 app) and `qamus-omarchy` (Walker/Elephant
+provider and Hyprland keybind).

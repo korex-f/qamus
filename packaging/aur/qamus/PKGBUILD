@@ -4,7 +4,7 @@
 pkgname=qamus
 pkgver=0.1.0
 pkgrel=1
-pkgdesc='English–French dictionary for the terminal (Wiktionary data)'
+pkgdesc='English↔French bilingual dictionary for the terminal (offline data)'
 arch=('x86_64' 'aarch64')
 url='https://github.com/korex-f/qamus'
 license=('MIT OR Apache-2.0')
