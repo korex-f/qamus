@@ -2,7 +2,7 @@
 
 qamus is an English↔French contextual bilingual dictionary for Linux, written in Rust. Entries follow the Oxford-Hachette layout (EN→FR and FR→EN), and `qamus run` gives a Spotlight-like overview. Data comes mainly from an offline `en-fr` data pack built from Kaikki (wiktextract) and Tatoeba. The Wiktionary REST API is an online fallback for definitions only. It ships as distro packages (AUR first). Desktop integrations (Omarchy, Hyprland, Walker) are optional add-ons. See ROADMAP.md for the plan.
 
-Status markers: "(planned, step N)" refers to the execution-order steps in ROADMAP.md ("Now"). Anything without a marker exists in the repo today. Today that means the language-agnostic core, the pack schema and reader, the Kaikki importer (`qamus-pack build`), pack install (`qamus data`), the CLI over packs with the REST definition fallback (`qamus <word>`), `qamus cache`, the pack build script and workflow, and the README; steps 0 to 7 are done. The `packs` release has not been published yet.
+Status markers: "(planned, step N)" refers to the execution-order steps in ROADMAP.md ("Now"). Anything without a marker exists in the repo today. Today that means the language-agnostic core, the pack schema and reader, the Kaikki importer (`qamus-pack build`), pack install (`qamus data`), the CLI over packs with the REST definition fallback (`qamus <word>`), `qamus cache`, the pack build script and workflow, and the README; steps 0 to 7 are done. The `packs` release is published (first build 2026-12-08, by the `build-pack.yml` workflow).
 
 ## Overview and architecture
 
