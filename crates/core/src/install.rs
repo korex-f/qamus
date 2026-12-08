@@ -53,6 +53,9 @@ pub enum Phase {
     Validate,
 }
 
+/// Minimum bytes between two progress reports in a phase.
+const PROGRESS_STEP: u64 = 64 * 1024;
+
 /// Progress report: `done` and `total` are bytes (`total` when known).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Progress {
@@ -207,6 +210,12 @@ fn run(
     let mut file = File::create(part)?;
     let mut buf = vec![0u8; 64 * 1024];
     let mut done = 0u64;
+    let mut reported = 0u64;
+    progress(Progress {
+        phase: Phase::Download,
+        done,
+        total: resolved.total,
+    });
     loop {
         let n = resolved.reader.read(&mut buf)?;
         if n == 0 {
@@ -215,12 +224,20 @@ fn run(
         hasher.update(&buf[..n]);
         file.write_all(&buf[..n])?;
         done += n as u64;
-        progress(Progress {
-            phase: Phase::Download,
-            done,
-            total: resolved.total,
-        });
+        if done - reported >= PROGRESS_STEP {
+            reported = done;
+            progress(Progress {
+                phase: Phase::Download,
+                done,
+                total: resolved.total,
+            });
+        }
     }
+    progress(Progress {
+        phase: Phase::Download,
+        done,
+        total: resolved.total,
+    });
     file.flush()?;
     drop(file);
 
@@ -241,6 +258,12 @@ fn run(
         .map_err(|e| Error::Install(format!("not a zstd file: {e}")))?;
     let mut out = File::create(tmp)?;
     let mut written = 0u64;
+    let mut reported = 0u64;
+    progress(Progress {
+        phase: Phase::Decompress,
+        done: 0,
+        total: resolved.uncompressed,
+    });
     loop {
         let n = dec
             .read(&mut buf)
@@ -257,12 +280,20 @@ fn run(
             )));
         }
         out.write_all(&buf[..n])?;
-        progress(Progress {
-            phase: Phase::Decompress,
-            done: written,
-            total: resolved.uncompressed,
-        });
+        if written - reported >= PROGRESS_STEP {
+            reported = written;
+            progress(Progress {
+                phase: Phase::Decompress,
+                done: written,
+                total: resolved.uncompressed,
+            });
+        }
     }
+    progress(Progress {
+        phase: Phase::Decompress,
+        done: written,
+        total: resolved.uncompressed,
+    });
     out.sync_all()?;
     drop(out);
 

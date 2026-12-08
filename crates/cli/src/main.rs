@@ -2,6 +2,7 @@
 //! renders. No lookup logic lives here.
 
 mod out;
+mod progress;
 mod render;
 
 use std::ffi::OsString;
@@ -12,8 +13,8 @@ use anyhow::Context;
 use clap::{Args, CommandFactory, Parser, Subcommand, ValueEnum};
 use out::ColorWhen;
 use qamus_core::{
-    Cache, Dictionary, Error, InstallSource, JSON_SCHEMA_VERSION, LangCode, Pack, Phase, Progress,
-    SourceError, WiktionarySource, default_langs, known_langs, paths,
+    Cache, Dictionary, Error, InstallSource, JSON_SCHEMA_VERSION, LangCode, Pack, SourceError,
+    WiktionarySource, default_langs, known_langs, paths,
 };
 use render::Renderer;
 use serde::Serialize;
@@ -377,7 +378,7 @@ fn data(action: DataAction, output: &mut Output) -> anyhow::Result<u8> {
             let source = from
                 .as_deref()
                 .map_or(InstallSource::Manifest, InstallSource::from_arg);
-            let mut p = ProgressLine::new();
+            let mut p = progress::ProgressLine::new(&name);
             let path = qamus_core::install(&name, source, &mut |pr| p.update(pr))?;
             p.finish();
             let version = Pack::open(&path)
@@ -429,71 +430,6 @@ fn data(action: DataAction, output: &mut Output) -> anyhow::Result<u8> {
         }
     }
     Ok(FOUND)
-}
-
-/// One-line progress on stderr: rewritten in place on a terminal, one line
-/// per phase otherwise.
-struct ProgressLine {
-    tty: bool,
-    phase: Option<Phase>,
-    last_pct: u64,
-    dirty: bool,
-}
-
-impl ProgressLine {
-    fn new() -> Self {
-        Self {
-            tty: std::io::stderr().is_terminal(),
-            phase: None,
-            last_pct: u64::MAX,
-            dirty: false,
-        }
-    }
-
-    fn update(&mut self, p: Progress) {
-        let label = match p.phase {
-            Phase::Manifest => "Fetching manifest",
-            Phase::Download => "Downloading",
-            Phase::Decompress => "Decompressing",
-            Phase::Validate => "Validating",
-        };
-        let pct = p.total.filter(|t| *t > 0).map(|t| p.done * 100 / t);
-        let mut err = std::io::stderr();
-        if self.phase != Some(p.phase) {
-            if self.dirty {
-                let _ = writeln!(err);
-                self.dirty = false;
-            }
-            self.phase = Some(p.phase);
-            self.last_pct = u64::MAX;
-            if !self.tty {
-                let _ = writeln!(err, "{label}...");
-            }
-        }
-        if !self.tty || pct == Some(self.last_pct) || p.phase == Phase::Validate {
-            return;
-        }
-        self.last_pct = pct.unwrap_or(0);
-        let size = match p.total {
-            Some(t) => format!(
-                "{} / {}",
-                render::human_bytes(p.done),
-                render::human_bytes(t)
-            ),
-            None => render::human_bytes(p.done),
-        };
-        let pct = pct.map(|v| format!(" ({v}%)")).unwrap_or_default();
-        let _ = write!(err, "\r\x1b[2K{label}: {size}{pct}");
-        let _ = err.flush();
-        self.dirty = true;
-    }
-
-    fn finish(&mut self) {
-        if self.dirty {
-            let _ = writeln!(std::io::stderr());
-            self.dirty = false;
-        }
-    }
 }
 
 fn about(output: &Output) -> anyhow::Result<u8> {
