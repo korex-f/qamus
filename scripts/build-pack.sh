@@ -3,6 +3,7 @@
 #
 # Usage: scripts/build-pack.sh [WORK_DIR]      (WORK_DIR or $WORK, default ./build)
 # Env:   KAIKKI_VERSION   override the version (default: Last-Modified of the English dump, YYYY.MM.DD)
+#        FULL=1          keep every headword (default: slim, only headwords with a translation)
 #        TATOEBA_DATE     override the Tatoeba export date (default: Last-Modified of the links file)
 #
 # Needs: curl, gzip, bunzip2, zstd, sha256sum, cargo.
@@ -70,7 +71,8 @@ SQLITE="$WORK/qamus-$NAME.sqlite"
   --tatoeba-date "$TATOEBA_DATE" \
   --version "$VERSION" \
   --name "$NAME" \
-  --out "$SQLITE")
+  --out "$SQLITE" \
+  $([ "${FULL:-0}" = 1 ] && echo --full))
 
 # 5. Package. --long=27 (128 MiB window): ruzstd (the installer's decoder) accepts any
 # window up to the zstd maximum, so long-distance matching is safe for `qamus data install`.
