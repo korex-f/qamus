@@ -49,7 +49,12 @@ B  adjective
 
 ## Install
 
-- **Arch Linux:** a PKGBUILD for `qamus` (source build) is in [packaging/aur/qamus](packaging/aur/qamus). It is a draft and not yet published on the AUR. A `qamus-bin` package is planned.
+- **Arch Linux:** the `qamus` PKGBUILD builds the tagged release from source. It is not on the AUR yet; until it is, build it from this repo:
+  ```sh
+  git clone https://github.com/korex-f/qamus && cd qamus/packaging/aur/qamus
+  makepkg -si
+  ```
+  A `qamus-bin` package is planned.
 - **From source** (Rust 1.85 or newer):
 
   ```sh

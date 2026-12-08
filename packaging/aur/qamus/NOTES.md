@@ -54,3 +54,12 @@ link then failed with undefined `aws_lc_0_47_0_*` symbols.
 Planned, see "Next" in ROADMAP.md: `qamus-bin` (prebuilt binaries from GitHub
 Releases), `qamus-gtk` (GTK4 app) and `qamus-omarchy` (Walker/Elephant
 provider and Hyprland keybind).
+
+## Status (2026-12-08)
+
+Ready to publish, blocked only on an AUR account: AUR account creation is temporarily closed.
+`v0.1.0` is tagged and pushed; the PKGBUILD has the real sha256 of the GitHub tag tarball and
+the `.SRCINFO` next to it is current. `makepkg` from the real tarball took about 6 minutes, all
+tests passed, and `namcap` reported nothing for the PKGBUILD or the package. When an account
+exists: add the SSH key at aur.archlinux.org, then
+`git clone ssh://aur@aur.archlinux.org/qamus.git`, copy `PKGBUILD` and `.SRCINFO` in, commit, push.
