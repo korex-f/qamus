@@ -67,7 +67,13 @@ impl Db {
         }
         let conn =
             Connection::open(path).with_context(|| format!("creating {}", path.display()))?;
-        conn.execute_batch("PRAGMA journal_mode=OFF; PRAGMA synchronous=OFF;")?;
+        // foreign_keys=OFF: the bundled SQLite enforces FKs by default, and every
+        // DELETE in slim() would scan child tables through unindexed columns
+        // (senses.parent_id, form_index.headword_id): hours instead of seconds.
+        // Integrity is the importer's job; slim() checks for dangling rows.
+        conn.execute_batch(
+            "PRAGMA journal_mode=OFF; PRAGMA synchronous=OFF; PRAGMA foreign_keys=OFF;",
+        )?;
         conn.execute_batch(qamus_core::PACK_SCHEMA_SQL)?;
         conn.execute_batch(
             "CREATE TEMP TABLE stub_forms (lang TEXT NOT NULL, form_norm TEXT NOT NULL, lemma TEXT NOT NULL, tags TEXT);",
