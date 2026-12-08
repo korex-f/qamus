@@ -8,8 +8,9 @@ pkgdesc='English–French dictionary for the terminal (Wiktionary data)'
 arch=('x86_64' 'aarch64')
 url='https://github.com/korex-f/qamus'
 license=('MIT OR Apache-2.0')
-depends=('gcc-libs' 'glibc')
+depends=('libgcc' 'glibc')
 makedepends=('cargo')
+options=('!lto') # makepkg's -flto turns aws-lc-sys (rustls crypto) objects into bitcode the Rust link can't resolve
 source=("$pkgname-$pkgver.tar.gz::$url/archive/refs/tags/v$pkgver.tar.gz")
 sha256sums=('SKIP') # TODO: real checksum once v$pkgver is tagged (updpkgsums)
 
