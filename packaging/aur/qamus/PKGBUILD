@@ -11,7 +11,7 @@ depends=('libgcc' 'glibc')
 makedepends=('cargo')
 options=('!lto') # makepkg's -flto turns aws-lc-sys (rustls crypto) objects into bitcode the Rust link can't resolve
 source=("$pkgname-$pkgver.tar.gz::$url/archive/refs/tags/v$pkgver.tar.gz")
-sha256sums=('0992c2733a8e67a393a8f61f69e66babfb0f5132b69d7ef81e84a78e9c3f8828')
+sha256sums=('db06e460a6d00ebb142c4e5297347970ebadc806ef3fdab95d80710981f0d948')
 
 prepare() {
   cd "$pkgname-$pkgver"
