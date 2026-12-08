@@ -21,6 +21,8 @@ ureq = { version = "3", default-features = false, features = ["rustls"] }
 percent-encoding = "2"
 unicode-normalization = "0.1"
 clap = { version = "4.6", features = ["derive"] }
+clap_complete = "4.6"
+clap_mangen = "0.2"
 anstream = "1"
 anstyle = "1"
 anyhow = "1"

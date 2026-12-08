@@ -4,6 +4,7 @@
 mod out;
 mod progress;
 mod render;
+mod shellgen;
 
 use std::ffi::OsString;
 use std::io::{IsTerminal, Write};
@@ -32,11 +33,32 @@ Examples:
 
 Exit status: 0 found, 1 not found, 2 error.";
 
+const LONG_ABOUT: &str = "\
+English–French contextual bilingual dictionary for the terminal. Entries \
+follow the Oxford-Hachette layout: numbered senses, sense indicators, \
+gender, register labels and examples with translations.
+
+qamus <word> prints an overview (definition, synonyms, translation). \
+--fr or --en (or --<code> for any installed language) prints the full \
+bilingual entry into that language, --def the full monolingual definition, \
+and --json a stable JSON document for scripts. The language of the headword \
+is detected automatically; restrict it with -l.
+
+Translations and examples come from an offline data pack built from Wiktionary \
+(via Kaikki) and Tatoeba. Install it once with qamus data install en-fr. \
+Without a pack, definitions are fetched from Wiktionary and cached locally.
+
+On a terminal the output goes through $PAGER (default less -FRX; \
+--no-pager disables it). Colour follows --color and respects NO_COLOR.
+
+Data credits and licences: qamus --about.";
+
 #[derive(Parser)]
 #[command(
     name = "qamus",
     version,
     about = "English–French dictionary for the terminal",
+    long_about = LONG_ABOUT,
     after_help = EXAMPLES
 )]
 struct Cli {
@@ -94,6 +116,14 @@ enum Command {
         #[command(subcommand)]
         action: CacheAction,
     },
+    /// Print a shell completion script to stdout.
+    Completions {
+        /// Shell to generate the script for.
+        shell: clap_complete::Shell,
+    },
+    /// Print the man page (roff) to stdout.
+    #[command(hide = true)]
+    Manpage,
 }
 
 #[derive(Args, Default)]
@@ -279,6 +309,8 @@ fn main() -> ExitCode {
             }
             Some(Command::Data { action }) => data(action, &mut output),
             Some(Command::Cache { action }) => cache(action, &output),
+            Some(Command::Completions { shell }) => shellgen::completions(shell),
+            Some(Command::Manpage) => shellgen::manpage(),
             None => {
                 let _ = Cli::command().print_help();
                 return ExitCode::from(FAILURE);

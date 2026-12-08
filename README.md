@@ -61,6 +61,15 @@ B  adjective
   cargo install --path crates/cli      # or: cargo build --release
   ```
 
+Shell completions and the man page (the Arch package installs them for you):
+
+```sh
+qamus completions zsh  > ~/.local/share/zsh/site-functions/_qamus     # zsh
+qamus completions bash > ~/.local/share/bash-completion/completions/qamus
+qamus completions fish > ~/.config/fish/completions/qamus.fish        # also elvish, powershell
+qamus manpage > ~/.local/share/man/man1/qamus.1
+```
+
 Then install the offline data:
 
 ```sh
