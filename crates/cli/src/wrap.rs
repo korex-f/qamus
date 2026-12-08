@@ -83,10 +83,14 @@ fn push_char(line: &mut Line, ch: char, style: Style) {
     }
 }
 
-fn push_gap(line: &mut Line, n: usize) {
+/// Spaces between two words take the style both sides share, so a styled
+/// run stays one escape sequence instead of one per word.
+fn push_gap(line: &mut Line, n: usize, next: Style) {
     let spaces = " ".repeat(n);
     match line.last_mut() {
-        Some(last) if last.style == Style::new() => last.text.push_str(&spaces),
+        Some(last) if last.style == next || last.style == Style::new() => {
+            last.text.push_str(&spaces)
+        }
         _ => line.push(plain(spaces)),
     }
 }
@@ -123,7 +127,7 @@ pub fn wrap(pieces: &[Piece], first_indent: usize, hang: usize, max: usize) -> V
             has_word = false;
         }
         if has_word {
-            push_gap(&mut cur, gap);
+            push_gap(&mut cur, gap, word.parts[0].1);
             cur_w += gap;
         }
         for (ch, style) in word.parts {
