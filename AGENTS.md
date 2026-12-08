@@ -154,6 +154,8 @@ Reader assembly rules (`crates/core/src/pack.rs`):
 - `definition(hit)`: sense tree via `parent_id`, examples by `sense_id`, synonyms per section (deduplicated).
 - `overview(hits, query, targets)`: per hit a Definition card (first 2 top-level senses across sections), a Synonyms card (at most 8), and a Translation card per target language that has translations (first 2 groups); `more` holds `--<lang>` hints and `--def`.
 - Pronunciations are the union of the sections' IPA, deduplicated, in order.
+  Then reduced (`reduce_pronunciations`): phonemic `/…/` entries before phonetic `[…]`; an entry is kept only if it covers an accent (BrE, AmE, ...) not covered by one already kept, and shows only those new accents; when no entry has an accent tag (French, untagged English), at most 3 untagged ones are kept.
+- Labels are display-normalised (`crates/core/src/labels.rs`, `labels::display(raw, View)`); the pack keeps the raw Kaikki tags. Dropped everywhere: junk (`by-personal-gender`, `morpheme`, `relational`, `ambitransitive`, `alternative`, anything containing `-of`) and lone qualifier adverbs (`usually`, `often`, `sometimes`, `also`, `especially`, `broadly`, ...). Dropped in bilingual entries and overview cards only: grammar tags (`countable`, `uncountable`, `not-comparable`, `plural-normally`, `attributive`, `singular`) and gender tags (`masculine`/`feminine`/`neuter`, already shown as gender); `definition()` keeps grammar tags. `-` becomes a space (`North-America` → `North America`), case is kept, duplicates are removed. The drop lists are named consts in `labels.rs`.
 - `Dictionary::with_packs`; `bilingual(query, target, lang)` searches packs only (prefers a hit whose language differs from the target; `Error::NoPack` when none are installed). `definition(query, lang)` tries the packs, then the REST source (converted to a `DefinitionEntry` with `source: "wiktionary"` and `provenance`). `overview(query, lang)` falls back to a single REST Definition card when no pack has the word, with `notice` set when no pack is installed at all. `Dictionary::with_refresh` bypasses the REST cache.
 
 Design rationale:
@@ -246,6 +248,7 @@ Command: `qamus-pack build --en <file> --fr <file> --out <pack.sqlite> [--name e
   Per source language when a word exists in both.
 - `qamus data list --json`: `{"schema":2,"packs":[{name, version, size, path}]}`.
 - `origin` and `matched` are always exposed so consumers can mark heuristic data.
+- `labels` are display-normalised (see Reader assembly rules: junk, grammar and qualifier tags dropped, hyphens shown as spaces) and `pronunciations` are reduced to one transcription per accent. This changes content, not shape, so there is no schema bump.
 
 **Adding an optional field is fine. Renaming, removing or retyping a field requires bumping the schema version** and noting it in the README. (Schema 1, `languages[...]`/`groups[...]`, is gone.)
 
