@@ -1,5 +1,4 @@
-# Maintainer: korex-f <REPLACE-WITH-CONTACT>
-# DRAFT: builds from a GitHub release tag. See NOTES.md before publishing.
+# Maintainer: Idris Akorede Ibrahim <idrisakoredeibrahim at gmail dot com>
 
 pkgname=qamus
 pkgver=0.1.0
