@@ -62,7 +62,7 @@ Then install the offline data:
 qamus data install en-fr
 ```
 
-This downloads the pack from the GitHub release `packs` ({{ZST_SIZE}} download, {{SQLITE_SIZE}} installed) and verifies its sha256. Use `--from <path|url>` to install from a local file or another URL. `qamus data list` shows installed packs and `qamus data remove en-fr` deletes one.
+This downloads the pack from the GitHub release `packs` (about 59 MB download, 231 MB installed) and verifies its sha256. Use `--from <path|url>` to install from a local file or another URL. `qamus data list` shows installed packs and `qamus data remove en-fr` deletes one.
 
 Where things live:
 

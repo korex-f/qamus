@@ -2,7 +2,7 @@
 
 qamus is an English↔French contextual bilingual dictionary for Linux, written in Rust. Entries follow the Oxford-Hachette layout (EN→FR and FR→EN), and `qamus run` gives a Spotlight-like overview. Data comes mainly from an offline `en-fr` data pack built from Kaikki (wiktextract) and Tatoeba. The Wiktionary REST API is an online fallback for definitions only. It ships as distro packages (AUR first). Desktop integrations (Omarchy, Hyprland, Walker) are optional add-ons. See ROADMAP.md for the plan.
 
-Status markers: "(planned, step N)" refers to the execution-order steps in ROADMAP.md ("Now"). Anything without a marker exists in the repo today. Today that means the language-agnostic core, the pack schema and reader, the Kaikki importer (`qamus-pack build`), pack install (`qamus data`), the CLI over packs with the REST definition fallback (`qamus <word>`), `qamus cache`; steps 0 to 5 are done. The real build and release (step 6) and the README (step 7) are not.
+Status markers: "(planned, step N)" refers to the execution-order steps in ROADMAP.md ("Now"). Anything without a marker exists in the repo today. Today that means the language-agnostic core, the pack schema and reader, the Kaikki importer (`qamus-pack build`), pack install (`qamus data`), the CLI over packs with the REST definition fallback (`qamus <word>`), `qamus cache`, the pack build script and workflow, and the README; steps 0 to 7 are done. The `packs` release has not been published yet.
 
 ## Overview and architecture
 
@@ -218,7 +218,7 @@ Command: `qamus-pack build --en <file> --fr <file> --out <pack.sqlite> [--name e
   Progress goes through `FnMut(Progress{phase, done, total})`; the CLI prints it on stderr. Names are restricted to `[A-Za-z0-9_-]`.
 - `qamus data list [--json]` (name, version, size, path), `qamus data remove <name>`.
 - Without a pack, `qamus run` shows the REST definition and a notice explaining `qamus data install en-fr`; `--fr` etc. fail with "no offline data installed".
-- **Measured size** (first real build, 2026-12-07: Kaikki 2026.10.30, Tatoeba 2026-12-05): **516 MiB uncompressed, 139 MiB as `.zst`** (`zstd -19 --long=27`). The estimate was 65–75 MB; the real one is about twice that. The largest tables are senses (146 MB) and pos_sections (113 MB): every English lemma keeps its monolingual definition, though only 188k of 849k headwords have translations. Build: 152 s, 552 MB peak RSS; compression: 3.6 min; install: 6.7 s.
+- **Measured size** (2026-12-08: Kaikki 2026.10.30, Tatoeba 2026-12-05). **Slim (default): 231 MiB installed, 58.7 MiB as `.zst`** (`zstd -19 --long=27`); 187,874 headwords kept, 661,068 dropped (no translations). Build 126 s (slimming about 10 s), peak RSS 688 MB; install 2.4 s. **Full (`--full`): 516 MiB, 139 MiB `.zst`**, 849k headwords; senses (146 MB) and pos_sections (113 MB) dominate it. The pre-build estimate was 65–75 MB.
 
 ## Building a data pack
 
