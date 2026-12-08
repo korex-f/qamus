@@ -38,7 +38,7 @@ INSERT INTO pos_sections (id, headword_id, ord, pos, pos_label, ipa, forms) VALU
   (5,4,0,'noun','noun',NULL,NULL);
 
 INSERT INTO senses (id, section_id, parent_id, ord, gloss, labels, domains, qualifier) VALUES
-  (1,1,NULL,0,'An act of running.','["countable","North-America","usually","by-personal-gender"]',NULL,NULL),
+  (1,1,NULL,0,'An act of running.','["countable","North-America","usually","by-personal-gender"]','["Natural-sciences","natural sciences","north-america"]',NULL),
   (2,1,NULL,1,'A period of continuous operation.',NULL,'["computing"]',NULL),
   (3,2,NULL,0,'To move swiftly on foot.','["transitive"]',NULL,NULL),
   (4,2,NULL,1,'To manage or operate.','["informal"]','["business"]','of a business'),
@@ -52,7 +52,7 @@ INSERT INTO senses (id, section_id, parent_id, ord, gloss, labels, domains, qual
 INSERT INTO translations (id, section_id, sense_id, group_ord, ord, indicator, target_lang, word, word_norm, gender, labels, note, collocates, origin, origin_sense_id) VALUES
   (1,1,1,0,0,'act of running','fr','foulée','foulee','f','["feminine","plural-only"]',NULL,NULL,'table',NULL),
   (2,1,1,0,1,'act of running','fr','élan','elan','m',NULL,'in sport',NULL,'table',NULL),
-  (3,1,NULL,1,0,NULL,'fr','course','course','f',NULL,NULL,NULL,'reverse_gloss',9);
+  (3,1,NULL,1,0,' Translations ','fr','course','course','f',NULL,NULL,NULL,'reverse_gloss',9);
 -- EN->FR: run (transitive verb)
 INSERT INTO translations (id, section_id, sense_id, group_ord, ord, indicator, target_lang, word, word_norm, gender, labels, note, collocates, origin, origin_sense_id) VALUES
   (4,2,3,0,0,'move quickly on foot','fr','courir','courir',NULL,'["transitive"]',NULL,'["a distance"]','table',NULL),

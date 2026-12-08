@@ -374,6 +374,7 @@ impl Pack {
             }
             extend_unique(&mut labels, parse_json_vec(first.labels.as_deref())?);
             let labels = labels::display(&labels, View::Bilingual);
+            let domains = labels::display_domains(&domains, &labels);
 
             let mut examples = Vec::new();
             let mut seen = HashSet::new();
@@ -411,7 +412,7 @@ impl Pack {
                 .collect::<Result<Vec<_>, Error>>()?;
 
             out.push(BilingualSense {
-                indicator: first.indicator.clone().filter(|s| !s.is_empty()),
+                indicator: labels::indicator(first.indicator.as_deref()),
                 labels,
                 domains,
                 collocates: parse_json_vec(first.collocates.as_deref())?,
@@ -639,6 +640,10 @@ impl Pack {
             depth: usize,
         ) -> Result<DefinitionSense, Error> {
             let s = &rows[i];
+            let labels = labels::display(
+                &parse_json_vec::<String>(s.labels.as_deref())?,
+                View::Definition,
+            );
             let subsenses = match children.get(&s.id) {
                 Some(kids) if depth < 8 => kids
                     .iter()
@@ -648,11 +653,11 @@ impl Pack {
             };
             Ok(DefinitionSense {
                 gloss: s.gloss.clone(),
-                labels: labels::display(
-                    &parse_json_vec::<String>(s.labels.as_deref())?,
-                    View::Definition,
+                labels: labels.clone(),
+                domains: labels::display_domains(
+                    &parse_json_vec::<String>(s.domains.as_deref())?,
+                    &labels,
                 ),
-                domains: parse_json_vec(s.domains.as_deref())?,
                 qualifier: s.qualifier.clone().filter(|q| !q.is_empty()),
                 examples: examples.remove(&s.id).unwrap_or_default(),
                 subsenses,

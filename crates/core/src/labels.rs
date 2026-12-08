@@ -80,6 +80,39 @@ pub fn display(raw: &[String], view: View) -> Vec<String> {
     out
 }
 
+/// Display form of domains: `-` becomes a space, duplicates are removed
+/// case-insensitively (first spelling wins) and a domain equal (ignoring
+/// case) to one of the displayed `labels` is dropped. Data case is kept.
+pub fn display_domains(raw: &[String], labels: &[String]) -> Vec<String> {
+    let mut out: Vec<String> = Vec::new();
+    for d in raw {
+        let shown = d.trim().replace('-', " ");
+        if shown.is_empty() {
+            continue;
+        }
+        let same = |x: &String| x.eq_ignore_ascii_case(&shown);
+        if out.iter().any(same) || labels.iter().any(same) {
+            continue;
+        }
+        out.push(shown);
+    }
+    out
+}
+
+/// Wiktionary's default trans-top text, shown instead of a real sense
+/// indicator when the editors wrote none.
+const PLACEHOLDER_INDICATORS: &[&str] = &["translations", "translation", "see translations"];
+
+/// An indicator for display: `None` when empty or a placeholder.
+pub fn indicator(raw: Option<&str>) -> Option<String> {
+    let t = raw?.trim();
+    if t.is_empty() || PLACEHOLDER_INDICATORS.contains(&t.to_ascii_lowercase().as_str()) {
+        None
+    } else {
+        Some(t.to_owned())
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -143,5 +176,30 @@ mod tests {
     fn keeps_the_rest() {
         let raw = v(&["transitive", "reflexive", "US", "abbreviation", "ellipsis"]);
         assert_eq!(display(&raw, View::Bilingual), raw);
+    }
+
+    #[test]
+    fn domains_normalised_and_deduped() {
+        let raw = v(&["Natural-sciences", "natural sciences", "cooking", "Food"]);
+        assert_eq!(
+            display_domains(&raw, &v(&["Cooking"])),
+            ["Natural sciences", "Food"]
+        );
+    }
+
+    #[test]
+    fn placeholder_indicators_are_absent() {
+        for p in [
+            "Translations",
+            " translation ",
+            "See translations",
+            "",
+            "  ",
+        ] {
+            assert_eq!(indicator(Some(p)), None, "{p:?}");
+        }
+        assert_eq!(indicator(None), None);
+        assert_eq!(indicator(Some(" simile ")).as_deref(), Some("simile"));
+        assert_eq!(indicator(Some("city")).as_deref(), Some("city"));
     }
 }

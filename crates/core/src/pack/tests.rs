@@ -68,12 +68,16 @@ fn bilingual_en_fr_groups_and_merges() {
     // Display-normalised: grammar/junk/adverb/gender tags gone, hyphens spaced.
     assert_eq!(g0.labels, ["North America", "plural only"]);
     assert_eq!(g0.translations[0].labels, ["plural only"]);
+    // Domains: hyphen spaced, case-insensitive dupes and label-equal dropped.
+    assert_eq!(g0.domains, ["Natural sciences"]);
     assert_eq!(g0.translations[1].note.as_deref(), Some("in sport"));
     // Sense-attached example (no translation) shows with sense 1.
     assert!(g0.examples.is_empty());
     let g1 = &noun.senses[1];
     assert_eq!(g1.origin, Origin::ReverseGloss);
     assert_eq!(g1.translations[0].word, "course");
+    // Placeholder indicator ("Translations") is absent.
+    assert_eq!(g1.indicator, None);
     assert_eq!(g1.examples.len(), 1);
     assert_eq!(g1.examples[0].matched, Matched::Translation);
 
