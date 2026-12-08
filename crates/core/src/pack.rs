@@ -13,6 +13,7 @@ use rusqlite::{Connection, OpenFlags, OptionalExtension, params};
 
 use crate::Error;
 use crate::entry::*;
+use crate::labels::{self, View};
 use crate::model::{JSON_SCHEMA_VERSION, LangCode, MatchKind};
 use crate::normalize::{clean_query, search_key};
 use crate::paths;
@@ -372,6 +373,7 @@ impl Pack {
                 }
             }
             extend_unique(&mut labels, parse_json_vec(first.labels.as_deref())?);
+            let labels = labels::display(&labels, View::Bilingual);
 
             let mut examples = Vec::new();
             let mut seen = HashSet::new();
@@ -399,7 +401,10 @@ impl Pack {
                     Ok(TranslationItem {
                         word: r.word.clone(),
                         gender: r.gender.clone().filter(|s| !s.is_empty()),
-                        labels: parse_json_vec(r.labels.as_deref())?,
+                        labels: labels::display(
+                            &parse_json_vec::<String>(r.labels.as_deref())?,
+                            View::Bilingual,
+                        ),
                         note: r.note.clone().filter(|s| !s.is_empty()),
                     })
                 })
@@ -469,7 +474,7 @@ impl Pack {
                     s.senses.iter().map(|x| CardSense {
                         pos_label: s.pos_label.clone(),
                         gloss: x.gloss.clone(),
-                        labels: x.labels.clone(),
+                        labels: labels::display(&x.labels, View::Card),
                     })
                 })
                 .take(CARD_SENSES)
@@ -643,7 +648,10 @@ impl Pack {
             };
             Ok(DefinitionSense {
                 gloss: s.gloss.clone(),
-                labels: parse_json_vec(s.labels.as_deref())?,
+                labels: labels::display(
+                    &parse_json_vec::<String>(s.labels.as_deref())?,
+                    View::Definition,
+                ),
                 domains: parse_json_vec(s.domains.as_deref())?,
                 qualifier: s.qualifier.clone().filter(|q| !q.is_empty()),
                 examples: examples.remove(&s.id).unwrap_or_default(),

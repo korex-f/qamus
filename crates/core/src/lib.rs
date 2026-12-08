@@ -19,6 +19,7 @@ pub mod dictionary;
 pub mod entry;
 pub mod html;
 pub mod install;
+pub mod labels;
 pub mod model;
 pub mod normalize;
 pub mod pack;

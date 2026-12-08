@@ -65,6 +65,9 @@ fn bilingual_en_fr_groups_and_merges() {
     let words: Vec<_> = g0.translations.iter().map(|t| t.word.as_str()).collect();
     assert_eq!(words, ["foulée", "élan"]);
     assert_eq!(g0.translations[0].gender.as_deref(), Some("f"));
+    // Display-normalised: grammar/junk/adverb/gender tags gone, hyphens spaced.
+    assert_eq!(g0.labels, ["North America", "plural only"]);
+    assert_eq!(g0.translations[0].labels, ["plural only"]);
     assert_eq!(g0.translations[1].note.as_deref(), Some("in sport"));
     // Sense-attached example (no translation) shows with sense 1.
     assert!(g0.examples.is_empty());
@@ -153,6 +156,11 @@ fn definition_builds_sense_tree() {
     let p = testpack::pack();
     let e = p.definition(&first_hit(&p, "run", "en")).unwrap();
     assert_eq!(e.sections.len(), 2);
+    // Grammar notes survive in --def; junk and adverbs do not.
+    assert_eq!(
+        e.sections[0].senses[0].labels,
+        ["countable", "North America"]
+    );
     let verb = &e.sections[1];
     assert_eq!(verb.senses.len(), 2);
     let s0 = &verb.senses[0];
@@ -257,7 +265,7 @@ fn json_shape() {
     assert!(v.get("match_kind").is_none());
     assert_eq!(v["sections"][0]["senses"][1]["origin"], "reverse_gloss");
     // Empty lists and None are omitted.
-    let s = &v["sections"][0]["senses"][0];
+    let s = &v["sections"][0]["senses"][1];
     assert!(
         s.get("labels").is_none() && s.get("domains").is_none() && s.get("collocates").is_none()
     );
