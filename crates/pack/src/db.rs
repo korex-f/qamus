@@ -274,15 +274,44 @@ impl Db {
             sections: n("SELECT COUNT(*) FROM dead_sec")?,
             senses: n("SELECT COUNT(*) FROM dead_sense")?,
         };
+        // Each statement on its own, with progress on stderr. form_index has
+        // no index on headword_id, so it is scanned once (NOT INDEXED) instead
+        // of once per dead headword.
+        for (what, sql) in [
+            (
+                "examples",
+                "DELETE FROM examples WHERE section_id IN (SELECT id FROM dead_sec) OR sense_id IN (SELECT id FROM dead_sense)",
+            ),
+            (
+                "synonyms",
+                "DELETE FROM synonyms WHERE section_id IN (SELECT id FROM dead_sec)",
+            ),
+            (
+                "senses",
+                "DELETE FROM senses WHERE id IN (SELECT id FROM dead_sense)",
+            ),
+            (
+                "form_index",
+                "DELETE FROM form_index NOT INDEXED WHERE headword_id IN (SELECT id FROM dead_hw)",
+            ),
+            (
+                "pos_sections",
+                "DELETE FROM pos_sections WHERE id IN (SELECT id FROM dead_sec)",
+            ),
+            (
+                "headwords",
+                "DELETE FROM headwords WHERE id IN (SELECT id FROM dead_hw)",
+            ),
+        ] {
+            let t = std::time::Instant::now();
+            let n = c.execute(sql, [])?;
+            eprintln!(
+                "slim: {what}: {n} rows deleted in {:.1}s",
+                t.elapsed().as_secs_f64()
+            );
+        }
         c.execute_batch(
-            "DELETE FROM examples WHERE section_id IN (SELECT id FROM dead_sec)
-               OR sense_id IN (SELECT id FROM dead_sense);
-             DELETE FROM synonyms WHERE section_id IN (SELECT id FROM dead_sec);
-             DELETE FROM senses WHERE id IN (SELECT id FROM dead_sense);
-             DELETE FROM form_index WHERE headword_id IN (SELECT id FROM dead_hw);
-             DELETE FROM pos_sections WHERE id IN (SELECT id FROM dead_sec);
-             DELETE FROM headwords WHERE id IN (SELECT id FROM dead_hw);
-             DROP TABLE keep_hw; DROP TABLE dead_hw; DROP TABLE dead_sec; DROP TABLE dead_sense;",
+            "DROP TABLE keep_hw; DROP TABLE dead_hw; DROP TABLE dead_sec; DROP TABLE dead_sense;",
         )?;
         // Nothing may point at a removed row.
         let dangling = n("SELECT
