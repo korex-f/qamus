@@ -25,7 +25,7 @@ Scope: an English↔French contextual bilingual dictionary (Oxford-Hachette styl
 
 ## Next (in order)
 1. **Nix flake** (`nix run github:korex-f/qamus`); a nixpkgs PR later.
-2. **Omarchy / Hyprland / Walker integration** (`qamus-omarchy`): a Walker (Elephant) provider and a "look up selected text" keybind, both consuming `--json` v2.
+2. **Omarchy integration** (`integrations/omarchy/`, plugin id `io.github.korex-f.qamus`): an overlay plugin for the Omarchy 4.x shell (Quickshell), with suggestions as you type (`qamus suggest`), an offline preview (`--offline --json`), Enter for the full entry in a floating terminal, copying the translation, a "look up selected text" keybind and an Omarchy menu entry; mirrored to its own repo for `omarchy plugin add`. Omarchy 4 replaced Walker with its own launcher, so a Walker/Elephant provider (for Omarchy 3.x and other Hyprland setups) is not planned for now.
 3. **TUI** (ratatui): `qamus tui` (or bare `qamus`), with search, results and history panes. History and favourites tables are shared later with the GTK app. Prefix search and autocomplete (FTS5).
 4. **GTK4 app** (`qamus-gtk`, `crates/gtk`, gtk4-rs / relm4) reading the same pack. Native bidi. AUR package, desktop file, icon and AppStream metadata.
 5. **Flathub** for the GTK app.
