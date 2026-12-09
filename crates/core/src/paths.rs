@@ -1,4 +1,6 @@
-//! XDG Base Directory paths (Linux-only app; no `dirs` dependency needed).
+//! XDG Base Directory paths. Used on Linux and, deliberately, on macOS too
+//! (`~/.local/share`, `~/.cache`, not `~/Library`), like many CLI tools; no
+//! `dirs` dependency needed.
 
 use std::env;
 use std::path::PathBuf;

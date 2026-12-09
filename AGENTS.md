@@ -19,6 +19,7 @@ packaging/aur/<pkg>/            PKGBUILDs (qamus now; -bin, -gtk, -omarchy later
 
 Where data lives:
 - Packs: `$XDG_DATA_HOME/qamus/packs/<name>.sqlite` (default `~/.local/share/qamus/packs/`). These are data, not cache.
+- macOS uses the same XDG-style paths (`~/.local/share/qamus`, `~/.cache/qamus`), not `~/Library`; there is no OS-specific path code.
 - REST cache: `$XDG_CACHE_HOME/qamus/cache.sqlite3` (default `~/.cache/qamus/`). Definitions only, with a TTL: one `rest_cache(source, title, status, fetched_at, entries JSON)` row per title (`crates/core/migrations/cache/0001_init.sql`). The key's `source` is `Source::cache_key()` (`wiktionary:en,fr`), so the set of languages read is part of it. `paths::data_dir()` gives the data root for packs.
 
 Data flow for a query:
@@ -271,6 +272,15 @@ Command: `qamus-pack build --en <file> --fr <file> --out <pack.sqlite> [--name e
   - Only the 16 ANSI colours are used (no truecolor), so terminal themes apply.
 - **Width and wrapping.** `out::terminal_width()` is decided before paging, from the real terminal (`terminal_size`, stdout) when stdout is a TTY, else `$COLUMNS`, else 80, clamped to 40..120 (`out::resolve_width`, pure). Text wraps to the content width with hanging indents (sense continuation under its text, examples under the text after `▸ `); `wrap::wrap` breaks only at spaces (a word wider than the line is split) and measures with `unicode-width` (combining marks 0, wide characters 2). Both `unicode-width` and `terminal_size` are tiny and add no unsafe to our code.
 - `qamus --about`: version, code licence, each installed pack's version, licence and attribution (from `pack_meta`), the Kaikki citation, the Tatoeba note and the data paths.
+
+## Releases
+
+`.github/workflows/release.yml` runs on a `v*` tag push (and on `workflow_dispatch`, which builds everything but skips publishing and keeps the files as workflow artifacts: the dry run before tagging).
+
+- Jobs: `meta` (workspace version; on a tag it must equal the tag without `v`, else the run fails), `assets` (completions and man page from one native build, since they do not depend on the target), `build` (matrix, `-p qamus` only), `publish` (tag only, `contents: write`).
+- Targets: `x86_64-unknown-linux-musl` (ubuntu-latest), `aarch64-unknown-linux-musl` (native `ubuntu-24.04-arm`), `aarch64-apple-darwin` and `x86_64-apple-darwin` (cross-compiled on macos-14). The Linux jobs install `musl-tools` and set `CC_<target>=musl-gcc` and the linker so `aws-lc-sys` and bundled SQLite build against musl.
+- Artifacts: `qamus-<version>-<target>.tar.gz` (binary, README, licences, `completions/`, `man/`), `qamus_<version>_<amd64|arm64>.deb` (cargo-deb), `qamus-<version>-1.<x86_64|aarch64>.rpm` (cargo-generate-rpm), `SHA256SUMS`. The deb/rpm file lists are `[package.metadata.deb]` and `[package.metadata.generate-rpm]` in `crates/cli/Cargo.toml`; they read the generated files from `target/assets/`.
+- Publishing: `gh release create` with `--generate-notes --verify-tag`, or `gh release upload --clobber` when the release exists.
 
 ## Licensing
 

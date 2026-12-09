@@ -1,6 +1,6 @@
 # qamus
 
-**qamus** (قاموس, "dictionary") is an English↔French contextual bilingual dictionary for the Linux terminal. It prints Oxford-Hachette-style entries (numbered senses, sense indicators, gender, examples with translations), gives a quick overview of a word at a glance, and works offline with a downloadable data pack. When no pack is installed, definitions still work online through Wiktionary.
+**qamus** (قاموس, "dictionary") is an English↔French contextual bilingual dictionary for the terminal (Linux, and macOS from the release binaries). It prints Oxford-Hachette-style entries (numbered senses, sense indicators, gender, examples with translations), gives a quick overview of a word at a glance, and works offline with a downloadable data pack. When no pack is installed, definitions still work online through Wiktionary.
 
 ## Example
 
@@ -49,6 +49,16 @@ B  adjective
 
 ## Install
 
+- **Prebuilt binaries** (Linux x86_64 and aarch64, static musl; macOS arm64 and x86_64): download from the [latest release](https://github.com/korex-f/qamus/releases/latest). Each `qamus-<version>-<target>.tar.gz` holds the binary, shell completions, the man page, the README and the licences; `SHA256SUMS` lists every file.
+  ```sh
+  tar xzf qamus-<version>-x86_64-unknown-linux-musl.tar.gz
+  install -Dm755 qamus-<version>-*/qamus ~/.local/bin/qamus
+  ```
+  Packages for Debian/Ubuntu and Fedora/RHEL (they install the completions and man page too):
+  ```sh
+  sudo apt install ./qamus_<version>_amd64.deb         # or _arm64.deb
+  sudo dnf install ./qamus-<version>-1.x86_64.rpm      # or .aarch64.rpm
+  ```
 - **Arch Linux:** the `qamus` PKGBUILD builds the tagged release from source. It is not on the AUR yet; until it is, build it from this repo:
   ```sh
   git clone https://github.com/korex-f/qamus && cd qamus/packaging/aur/qamus
@@ -61,7 +71,7 @@ B  adjective
   cargo install --path crates/cli      # or: cargo build --release
   ```
 
-Shell completions and the man page (the Arch package installs them for you):
+Shell completions and the man page (the Arch, deb and rpm packages and the release tarballs already include them):
 
 ```sh
 qamus completions zsh  > ~/.local/share/zsh/site-functions/_qamus     # zsh
@@ -84,6 +94,8 @@ Where things live:
 |---|---|
 | Data packs | `$XDG_DATA_HOME/qamus/packs/` (default `~/.local/share/qamus/packs/`) |
 | Online cache | `$XDG_CACHE_HOME/qamus/cache.sqlite3` (default `~/.cache/qamus/`) |
+
+macOS uses the same XDG-style locations (not `~/Library`).
 
 Without a pack, `qamus <word>` still shows definitions fetched from Wiktionary (cached locally), with a notice about `qamus data install en-fr`. Translations need the pack.
 
