@@ -281,6 +281,8 @@ Command: `qamus-pack build --en <file> --fr <file> --out <pack.sqlite> [--name e
 - Targets: `x86_64-unknown-linux-musl` (ubuntu-latest), `aarch64-unknown-linux-musl` (native `ubuntu-24.04-arm`), `aarch64-apple-darwin` and `x86_64-apple-darwin` (cross-compiled on macos-latest, Apple Silicon). The Linux jobs install `musl-tools` and set `CC_<target>=musl-gcc` and the linker so `aws-lc-sys` and bundled SQLite build against musl.
 - Artifacts: `qamus-<version>-<target>.tar.gz` (binary, README, licences, `completions/`, `man/`), `qamus_<version>_<amd64|arm64>.deb` (cargo-deb), `qamus-<version>-1.<x86_64|aarch64>.rpm` (cargo-generate-rpm), `SHA256SUMS`. The deb/rpm file lists are `[package.metadata.deb]` and `[package.metadata.generate-rpm]` in `crates/cli/Cargo.toml`; they read the generated files from `target/assets/`.
 - Publishing: `gh release create` with `--generate-notes --verify-tag`, or `gh release upload --clobber` when the release exists.
+- macOS arm64 runners sometimes never start ("capacity constraints"); re-run the failed job with `gh run rerun <id> --failed`. Publishing waits for every build.
+- **Homebrew tap** (`korex-f/homebrew-tap`, `Formula/qamus.rb`): installs the release tarballs (completions, man page) per OS/arch. After each release, update the four URLs and `sha256` values from the release's `SHA256SUMS` (the version comes from the URL; `brew audit --strict` rejects a redundant `version`). The tap's `test.yml` runs `brew audit --strict --online`, `brew install` and `brew test` on ubuntu-latest and macos-latest. Automating the bump from this repo needs a token with write access to the tap stored as a secret here (not set up).
 
 ## Licensing
 

@@ -49,6 +49,10 @@ B  adjective
 
 ## Install
 
+- **Homebrew** (macOS and Linux):
+  ```sh
+  brew install korex-f/tap/qamus
+  ```
 - **Prebuilt binaries** (Linux x86_64 and aarch64, static musl; macOS arm64 and x86_64): download from the [latest release](https://github.com/korex-f/qamus/releases/latest). Each `qamus-<version>-<target>.tar.gz` holds the binary, shell completions, the man page, the README and the licences; `SHA256SUMS` lists every file.
   ```sh
   tar xzf qamus-<version>-x86_64-unknown-linux-musl.tar.gz
