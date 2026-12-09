@@ -31,13 +31,15 @@ A query that starts with `-` is not looked up (qamus would read it as an option)
 ## Install
 
 ```bash
-omarchy plugin add https://github.com/korex-f/omarchy-qamus --enable
+omarchy plugin add https://github.com/korex-f/qamus --enable
 ```
+
+The plugin lives in the qamus repository itself: `omarchy plugin add` clones the whole repo (about 1 MB of source the shell ignores) into `~/.config/omarchy/plugins/io.github.korex-f.qamus/`, with the plugin manifest at the repo root and the plugin under `integrations/omarchy/`. `omarchy plugin update io.github.korex-f.qamus` pulls the latest version.
 
 Or by hand:
 
 ```bash
-cp -r integrations/omarchy ~/.config/omarchy/plugins/io.github.korex-f.qamus
+git clone https://github.com/korex-f/qamus ~/.config/omarchy/plugins/io.github.korex-f.qamus
 omarchy plugin enable io.github.korex-f.qamus
 ```
 
@@ -50,7 +52,7 @@ Add this block at the end of `~/.config/hypr/bindings.lua`:
 ```lua
 -- qamus: begin
 do
-  local qamus = os.getenv("HOME") .. "/.config/omarchy/plugins/io.github.korex-f.qamus/hypr/qamus.lua"
+  local qamus = os.getenv("HOME") .. "/.config/omarchy/plugins/io.github.korex-f.qamus/integrations/omarchy/hypr/qamus.lua"
   local file = io.open(qamus, "r")
   if file then
     file:close()

@@ -134,7 +134,13 @@ On a terminal, long output goes through `$PAGER` (default `less -FRX`, which exi
 
 ## Omarchy overlay
 
-On Omarchy 4.6 there is an optional shell plugin in [`integrations/omarchy/`](integrations/omarchy/): a keyboard-driven dictionary overlay with suggestions and an offline preview. See its README.
+On Omarchy 4.6 there is an optional shell plugin in [`integrations/omarchy/`](integrations/omarchy/): a keyboard-driven dictionary overlay with suggestions as you type, an offline preview, Enter for the full entry and a "look up the selected text" key. It needs qamus 0.1.4 or newer:
+
+```sh
+omarchy plugin add https://github.com/korex-f/qamus --enable
+```
+
+See [its README](integrations/omarchy/README.md) for the keybindings.
 
 ## JSON output
 
@@ -191,4 +197,4 @@ This is not legal advice.
 
 ## Roadmap
 
-See [ROADMAP.md](ROADMAP.md): a TUI, Omarchy/Walker integration, a GTK app and more languages (Arabic first).
+See [ROADMAP.md](ROADMAP.md): a TUI, a GTK app and more languages (Arabic first).

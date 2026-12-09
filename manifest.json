@@ -10,6 +10,6 @@
     "overlay"
   ],
   "entryPoints": {
-    "overlay": "src/Qamus.qml"
+    "overlay": "integrations/omarchy/src/Qamus.qml"
   }
 }

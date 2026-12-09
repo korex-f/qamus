@@ -13,7 +13,7 @@ local id = "io.github.korex-f.qamus"
 -- Directory of this file, so the selection script is found wherever the
 -- plugin is installed (~/.config/omarchy/plugins/<id>/ by default).
 local here = debug.getinfo(1, "S").source:match("^@(.*)/hypr/[^/]+$")
-  or ((os.getenv("HOME") or "") .. "/.config/omarchy/plugins/" .. id)
+  or ((os.getenv("HOME") or "") .. "/.config/omarchy/plugins/" .. id .. "/integrations/omarchy")
 
 o.bind("SUPER + CTRL + Q", "Dictionary (qamus)", "omarchy-shell shell toggle " .. id)
 o.bind("SUPER + SHIFT + CTRL + Q", "Dictionary: look up selection", here .. "/bin/qamus-lookup-selection")

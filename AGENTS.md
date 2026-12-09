@@ -13,7 +13,8 @@ crates/cli    qamus (bin)       argument parsing and rendering only (OH layout, 
 crates/pack   qamus-pack (bin)  streaming Kaikki + Tatoeba importer that builds the en-fr pack
                                 (Kaikki: step 3; Tatoeba: step 4). NOT shipped to users.
 packaging/aur/<pkg>/            PKGBUILDs (qamus now; -bin, -gtk, -omarchy later)
-integrations/omarchy/            Omarchy shell plugin (QML overlay; manifest.json at its root, mirrored to its own repo).
+integrations/omarchy/            Omarchy shell plugin (QML overlay); its manifest.json is at the repo root, since
+                                `omarchy plugin add https://github.com/korex-f/qamus` clones the whole repo.
                                 Runs `qamus suggest` and `qamus <word> --offline --json`; no lookup logic of its own.
 ```
 
