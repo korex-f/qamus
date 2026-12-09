@@ -18,7 +18,16 @@ Item {
   property var shell: null
   property var manifest: null
 
-  readonly property string bin: Quickshell.env("QAMUS_BIN") || "qamus"   // QAMUS_BIN: development override
+  // Development override only: a one-line file "dev-qamus-bin" next to the
+  // manifest (git-ignored, never shipped) or QAMUS_BIN. Normally "qamus" from PATH.
+  FileView {
+    id: devBin
+    path: Qt.resolvedUrl("../dev-qamus-bin").toString().replace(/^file:\/\//, "")
+    blockLoading: true
+    printErrors: false
+  }
+  readonly property string devBinPath: devBin.loaded ? String(devBin.text()).trim() : ""
+  readonly property string bin: devBinPath || Quickshell.env("QAMUS_BIN") || "qamus"
   readonly property string pluginId: (manifest && manifest.id) || "io.github.korex-f.qamus"
 
   property bool opened: false
@@ -56,7 +65,17 @@ Item {
   property int contentSpacing: Style.spacing.md
   property int headerHeight: Math.max(Style.space(34), Style.font.title + Style.spacing.controlPaddingY * 2)
   property int cardWidth: Math.min(Style.space(680), panel.width - Style.gapsOut * 2)
-  property int cardHeight: Math.min(Style.space(430), panel.height - Style.gapsOut * 2)
+  // The card is sized to its content: the body is a fixed number of list rows
+  // while there are results to show (so it does not jump while typing, and the
+  // preview scrolls inside it), and a short strip for hints and messages.
+  readonly property int rowHeight: Math.max(Style.space(30), Style.font.title + Style.spacing.controlPaddingY * 2)
+  readonly property int listRows: 8
+  readonly property int messageRows: 3
+  readonly property bool showResults: root.query !== "" && root.binState !== "missing" && root.suggestState !== "error" && root.suggestState !== "empty"
+  readonly property int bodyHeight: rowHeight * (showResults ? listRows : messageRows)
+  property int cardHeight: Math.min(
+    bodyHeight + headerHeight + footer.height + contentSpacing * 3 + 1 + card.contentTopInset + card.contentBottomInset,
+    panel.height - Style.gapsOut * 2)
   property int listWidth: Math.round((cardWidth - contentMargin * 2) * 0.36)
 
   Translations { id: strings; directory: Qt.resolvedUrl("../i18n") }
@@ -397,7 +416,7 @@ Item {
         Item {
           id: body
           width: parent.width
-          height: parent.height - root.headerHeight - footer.height - root.contentSpacing * 3 - 1
+          height: root.bodyHeight
 
           // Hint / error / empty message, centred over the whole results area.
           Text {
@@ -435,7 +454,7 @@ Item {
                 readonly property bool current: index === root.selectedIndex
 
                 width: list.width
-                height: Math.max(Style.space(30), Style.font.title + Style.spacing.controlPaddingY * 2)
+                height: root.rowHeight
                 radius: root.cornerRadius
                 color: current ? root.selectedBackground : "transparent"
 
@@ -503,9 +522,17 @@ Item {
                   : root.errorText(root.previewError)
               }
 
-              Column {
+              Flickable {
+                id: previewArea
+                anchors.fill: parent
                 visible: root.previewState === "ok" && root.preview !== null
-                width: parent.width
+                contentWidth: width
+                contentHeight: previewColumn.height
+                boundsBehavior: Flickable.StopAtBounds
+
+              Column {
+                id: previewColumn
+                width: previewArea.width
                 spacing: Style.space(6)
 
                 Text {
@@ -609,6 +636,7 @@ Item {
                   font.family: root.fontFamily
                   font.pixelSize: Style.font.bodySmall
                 }
+              }
               }
             }
           }
