@@ -1,0 +1,206 @@
+name: Release
+
+# On a `v*` tag: build static Linux (musl) and macOS binaries, tarballs, .deb and
+# .rpm, then attach them (plus SHA256SUMS) to the GitHub release for the tag.
+# `workflow_dispatch` runs every build job but skips publishing; the files are
+# kept as workflow artifacts (a dry run from main before tagging).
+
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+env:
+  CARGO_TERM_COLOR: always
+
+permissions:
+  contents: read
+
+jobs:
+  # The version everything is named after (workspace version), checked against
+  # the tag on tag pushes.
+  meta:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      version: ${{ steps.v.outputs.version }}
+    steps:
+      - uses: actions/checkout@v4
+      - id: v
+        run: |
+          version=$(sed -n '/^\[workspace\.package\]/,/^\[/{s/^version *= *"\(.*\)"/\1/p}' Cargo.toml | head -n1)
+          test -n "$version" || { echo "no workspace version found"; exit 1; }
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+          if [ "$GITHUB_REF_TYPE" = tag ] && [ "$GITHUB_REF_NAME" != "v$version" ]; then
+            echo "::error::tag $GITHUB_REF_NAME does not match workspace version $version"
+            exit 1
+          fi
+
+  # Completions and the man page come from the clap command and do not depend on
+  # the target, so generate them once from a native build. (The x86_64 macOS
+  # binary is cross-compiled and may not be runnable on the arm runner.)
+  assets:
+    needs: meta
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: assets
+      - name: Generate completions and man page
+        run: |
+          mkdir -p assets
+          cargo build --locked -p qamus
+          bin=target/debug/qamus
+          "$bin" completions bash > assets/qamus.bash
+          "$bin" completions zsh > assets/_qamus
+          "$bin" completions fish > assets/qamus.fish
+          "$bin" manpage > assets/qamus.1
+          test -s assets/qamus.1 && test -s assets/_qamus
+      - uses: actions/upload-artifact@v4
+        with:
+          name: assets
+          path: assets
+          if-no-files-found: error
+
+  build:
+    needs: [meta, assets]
+    name: build (${{ matrix.target }})
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - target: x86_64-unknown-linux-musl
+            os: ubuntu-latest
+            linux: true
+            deb_arch: amd64
+            rpm_arch: x86_64
+          - target: aarch64-unknown-linux-musl
+            os: ubuntu-24.04-arm
+            linux: true
+            deb_arch: arm64
+            rpm_arch: aarch64
+          - target: aarch64-apple-darwin
+            os: macos-14
+            linux: false
+          # Cross-compiled from the arm runner with Xcode's clang.
+          - target: x86_64-apple-darwin
+            os: macos-14
+            linux: false
+    env:
+      VERSION: ${{ needs.meta.outputs.version }}
+      TARGET: ${{ matrix.target }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: ${{ matrix.target }}
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: ${{ matrix.target }}
+
+      # aws-lc-sys (rustls crypto) and bundled SQLite are C, built by `cc`. On
+      # musl, `cc` would pick the glibc `gcc`; musl-gcc makes it target musl.
+      # Rust links musl statically by default (crt-static), and the same linker
+      # is used so the static libc matches. The native arm runner needs the same
+      # setup, so both Linux targets use one code path.
+      - name: Install musl toolchain
+        if: matrix.linux
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y musl-tools
+          triple=$(echo "$TARGET" | tr '-' '_')
+          upper=$(echo "$TARGET" | tr 'a-z-' 'A-Z_')
+          {
+            echo "CC_${triple}=musl-gcc"
+            echo "CARGO_TARGET_${upper}_LINKER=musl-gcc"
+          } >> "$GITHUB_ENV"
+
+      - name: Build
+        run: cargo build --release --locked -p qamus --target "$TARGET"
+
+      - name: Check the binary is static (Linux)
+        if: matrix.linux
+        run: |
+          file "target/$TARGET/release/qamus"
+          ! ldd "target/$TARGET/release/qamus" 2>/dev/null | grep -q 'libc\.so' || { echo "dynamically linked"; exit 1; }
+          if [ "$(uname -m)" = "$(echo "$TARGET" | cut -d- -f1)" ]; then "target/$TARGET/release/qamus" --version; fi
+
+      - uses: actions/download-artifact@v4
+        with:
+          name: assets
+          path: target/assets
+
+      - name: Tarball
+        run: |
+          name="qamus-${VERSION}-${TARGET}"
+          mkdir -p "dist/$name/completions" "dist/$name/man"
+          cp "target/$TARGET/release/qamus" README.md LICENSE-MIT LICENSE-APACHE "dist/$name/"
+          cp target/assets/qamus.bash target/assets/_qamus target/assets/qamus.fish "dist/$name/completions/"
+          cp target/assets/qamus.1 "dist/$name/man/"
+          tar -C dist -czf "$name.tar.gz" "$name"
+          mkdir -p out
+          mv "$name.tar.gz" out/
+
+      - name: Install cargo-deb and cargo-generate-rpm
+        if: matrix.linux
+        uses: taiki-e/install-action@v2
+        with:
+          tool: cargo-deb@3,cargo-generate-rpm@0.16
+
+      # The packagers reuse the musl binary built above (no rebuild). Asset
+      # paths in crates/cli/Cargo.toml point at target/assets/.
+      - name: Deb and rpm
+        if: matrix.linux
+        run: |
+          cargo deb -p qamus --no-build --no-strip --target "$TARGET" --output "out/qamus_${VERSION}_${{ matrix.deb_arch }}.deb"
+          cargo generate-rpm -p crates/cli --target "$TARGET" --output "out/qamus-${VERSION}-1.${{ matrix.rpm_arch }}.rpm"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: dist-${{ matrix.target }}
+          path: out/*
+          if-no-files-found: error
+
+  publish:
+    needs: [meta, build]
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    # Tag pushes only; a manual run stops after the build jobs.
+    if: github.ref_type == 'tag'
+    permissions:
+      contents: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      TAG: ${{ github.ref_name }}
+      VERSION: ${{ needs.meta.outputs.version }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: dist-*
+          path: dist
+          merge-multiple: true
+      - name: Checksums
+        working-directory: dist
+        run: |
+          ls -l
+          sha256sum -- * > SHA256SUMS
+          cat SHA256SUMS
+      - name: Create or update the release
+        run: |
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            gh release upload "$TAG" dist/* --clobber
+          else
+            gh release create "$TAG" dist/* --title "qamus $VERSION" --generate-notes --verify-tag
+          fi
