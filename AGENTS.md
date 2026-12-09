@@ -13,12 +13,8 @@ crates/cli    qamus (bin)       argument parsing and rendering only (OH layout, 
 crates/pack   qamus-pack (bin)  streaming Kaikki + Tatoeba importer that builds the en-fr pack
                                 (Kaikki: step 3; Tatoeba: step 4). NOT shipped to users.
 packaging/aur/<pkg>/            PKGBUILDs (qamus now; -bin, -gtk, -omarchy later)
-integrations/omarchy/            Omarchy shell plugin (QML overlay); its manifest.json is at the repo root, since
-                                `omarchy plugin add https://github.com/korex-f/qamus` clones the whole repo.
-                                Runs `qamus suggest` and `qamus <word> --offline --json`; no lookup logic of its own.
-                                Also a copy lookup: `CopyPopup.qml` watches the clipboard (one `wl-paste --watch`,
-                                `keepLoaded`), filters the text in `Logic.js` (privacy rules in its README) and shows a
-                                focus-less card under the pointer. Setting: `copyLookup` in the plugin's shell.json entry (default on).
+(separate repo)                 github.com/korex-f/qamus-shell is the Omarchy shell plugin (QML overlay, copy lookup, history). It talks to qamus only
+                                through `qamus suggest` and `qamus <word> --offline --json`, so the JSON contract must stay stable for it.
 ```
 
 **Rule: no lookup or assembly logic in front-ends.** Core returns a fully structured `BilingualEntry`, `DefinitionEntry` or `Overview`, and front-ends only render it. Normalization, fallback order, caching, language detection, sense grouping and example matching all live in core (or in the importer, at build time). If a front-end needs something, add it to core.

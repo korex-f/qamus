@@ -134,13 +134,13 @@ On a terminal, long output goes through `$PAGER` (default `less -FRX`, which exi
 
 ## Omarchy overlay
 
-On Omarchy 4.6 there is an optional shell plugin in [`integrations/omarchy/`](integrations/omarchy/): a keyboard-driven dictionary overlay with suggestions as you type, an offline preview, Enter for the full entry and a "look up the selected text" key. It needs qamus 0.1.4 or newer:
+On Omarchy 4.6 there is an optional shell plugin, [qamus-shell](https://github.com/korex-f/qamus-shell): a keyboard-driven dictionary overlay with suggestions as you type, an offline preview, Enter for the full entry, a "look up the selected text" key, a list of recent words, and a small card under the mouse pointer when you copy a word in any app. It needs qamus 0.1.4 or newer:
 
 ```sh
-omarchy plugin add https://github.com/korex-f/qamus --enable
+omarchy plugin add https://github.com/korex-f/qamus-shell --enable
 ```
 
-It can also pop up a small card under the mouse pointer when you copy a word in any app (offline, on by default, with an off switch). See [its README](integrations/omarchy/README.md) for the keybindings and the privacy rules.
+See its README for the keybindings, the privacy rules and how to remove it.
 
 ## JSON output
 
