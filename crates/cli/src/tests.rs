@@ -535,13 +535,13 @@ fn example_lines_wrap_under_the_text_and_the_tatoeba_tag_aligns_right() {
     s.examples = vec![
         // short: the tag fits on the first line, flush right
         ex("Tom runs.", "Tom court.", ExampleSource::Tatoeba),
-        // long: no room for the tag, it trails the text; lines hang under the text
+        // long: no room on the first line, the tag goes on the last; lines hang under the text
         ex(
             "Every morning before breakfast she runs along the river with her dog",
             "Chaque matin avant le petit-déjeuner elle court le long de la rivière avec son chien",
             ExampleSource::Tatoeba,
         ),
-        // both lines full: the tag trails on a line of its own
+        // both lines full: the tag gets a line of its own, still flush right
         ex(
             &format!("{} {}", "x".repeat(47), "y".repeat(45)),
             "z",
@@ -576,9 +576,10 @@ fn example_lines_wrap_under_the_text_and_the_tatoeba_tag_aligns_right() {
     assert!(text.contains(&wrapped), "{text}");
     assert!(
         text.contains(&format!(
-            "       │   ▸ {}\n       │     {}\n       │     (Tatoeba)\n",
+            "       │   ▸ {}\n       │     {}\n       │ {}Tatoeba\n",
             "x".repeat(47),
-            "y".repeat(45)
+            "y".repeat(45),
+            " ".repeat(44)
         )),
         "{text}"
     );
@@ -594,7 +595,7 @@ fn from_french_entry_tag_aligns_right_when_it_fits() {
     assert!(tagged.starts_with("   3   │ foulée f"), "{tagged}");
     assert!(tagged.ends_with("from French entry"), "{tagged}");
     assert_eq!(wrap::width(tagged), 60);
-    // too narrow: it trails in parentheses
+    // too narrow: it goes flush right on a line of its own
     let mut e = entry("run", "en", "fr");
     e.sections.push(BilingualSection {
         pos: "noun".into(),
@@ -608,7 +609,11 @@ fn from_french_entry_tag_aligns_right_when_it_fits() {
     });
     let text = plain(framed(40).bilingual(&e));
     assert_fits(&text, 40);
-    assert!(text.contains("(from French entry)"), "{text}");
+    assert!(!text.contains("(from French entry)"), "{text}");
+    assert!(
+        text.contains(&format!("       │ {}from French entry\n", " ".repeat(14))),
+        "{text}"
+    );
 }
 
 #[test]

@@ -182,7 +182,7 @@ fn sub_label(j: usize) -> String {
 }
 
 /// Put `tag` against the right edge of the first line (else the last) when it
-/// fits (two columns of air at least), else trail it in parentheses as part of the text.
+/// fits (two columns of air at least), else flush right on a line of its own.
 fn tagged(
     pieces: &[Piece],
     first_indent: usize,
@@ -200,10 +200,13 @@ fn tagged(
     if right_align(&mut lines[0], w, &tag_piece) || right_align(&mut lines[last], w, &tag_piece) {
         return lines;
     }
-    let mut trailing = pieces.to_vec();
-    trailing.push(plain(" "));
-    trailing.push(piece(format!("({tag})"), DIM));
-    wrap(&trailing, first_indent, hang, w)
+    // No room on any text line: give the tag its own line, still flush right.
+    let mut own = Vec::new();
+    if !right_align(&mut own, w, &tag_piece) {
+        own.push(tag_piece);
+    }
+    lines.push(own);
+    lines
 }
 
 /// Pad `line` so `tag` ends at column `w`; false (line untouched) when it
