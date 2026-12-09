@@ -1,0 +1,20 @@
+{
+  "search": "Chercher un mot",
+  "hint": "Tapez un mot anglais ou français",
+  "noMatch": "Aucun résultat",
+  "loading": "Recherche…",
+  "missing": "qamus n'est pas installé. Installez-le d'abord (voir https://github.com/korex-f/qamus).",
+  "noPack": "Aucune donnée hors ligne. Lancez : qamus data install en-fr",
+  "unreadable": "qamus a renvoyé une réponse que ce plugin ne comprend pas. Mettez qamus à jour.",
+  "errorFallback": "qamus a échoué.",
+  "previewNotFound": "Aucune entrée pour ce mot.",
+  "previewLoading": "Chargement…",
+  "synonyms": "Synonymes",
+  "copied": "Copié : %1",
+  "nothingToCopy": "Rien à copier",
+  "footer.open": "Entrée : fiche complète",
+  "footer.copy": "Ctrl+C : copier la traduction",
+  "footer.close": "Échap : fermer",
+  "lang.en": "EN",
+  "lang.fr": "FR"
+}
