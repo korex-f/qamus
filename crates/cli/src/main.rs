@@ -455,15 +455,57 @@ fn lookup(args: LookupArgs, output: &Output) -> anyhow::Result<u8> {
     let r = output.renderer(langs);
     let lang = args.lang;
 
-    if let Some(to) = args.to {
-        let found = dict.bilingual(&query, &to, lang.as_ref())?;
-        show(found, &query, output, |e| r.bilingual(e), &r)
+    let result = if let Some(to) = args.to {
+        dict.bilingual(&query, &to, lang.as_ref())
+            .map(|found| found.map(Shown::Bilingual))
     } else if args.def {
-        let found = dict.definition(&query, lang)?;
-        show(found, &query, output, |e| r.definition(e), &r)
+        dict.definition(&query, lang.clone())
+            .map(|f| f.map(Shown::Definition))
     } else {
-        let found = dict.overview(&query, lang.as_ref())?;
-        show(found, &query, output, |e| r.overview(e), &r)
+        dict.overview(&query, lang.as_ref())
+            .map(|f| f.map(Shown::Overview))
+    };
+    let ctx = Ctx::new(&dict, lang.as_ref(), &query);
+    match result {
+        Ok(found) => show(found, &ctx, output, |s| s.render(&r), &r),
+        Err(e) => {
+            // The online fallback failed (offline, rate limited): the packs
+            // can still offer close spellings, shown before the error.
+            if matches!(e, Error::Source(_))
+                && !output.json
+                && let Some(line) = r.did_you_mean(&ctx.did_you_mean())
+            {
+                writeln!(anstream::stderr(), "{line}")?;
+            }
+            Err(e.into())
+        }
+    }
+}
+
+/// The three entry kinds a lookup can show.
+enum Shown {
+    Bilingual(qamus_core::BilingualEntry),
+    Definition(qamus_core::DefinitionEntry),
+    Overview(qamus_core::Overview),
+}
+
+impl Shown {
+    fn render(&self, r: &Renderer) -> String {
+        match self {
+            Shown::Bilingual(e) => r.bilingual(e),
+            Shown::Definition(e) => r.definition(e),
+            Shown::Overview(e) => r.overview(e),
+        }
+    }
+}
+
+impl Serialize for Shown {
+    fn serialize<S: serde::Serializer>(&self, s: S) -> Result<S::Ok, S::Error> {
+        match self {
+            Shown::Bilingual(e) => e.serialize(s),
+            Shown::Definition(e) => e.serialize(s),
+            Shown::Overview(e) => e.serialize(s),
+        }
     }
 }
 
@@ -487,10 +529,33 @@ fn suggest(args: SuggestArgs, output: &Output) -> anyhow::Result<u8> {
     Ok(FOUND)
 }
 
+/// What the not-found outcome needs: the query and the (core) close spellings.
+struct Ctx<'a> {
+    dict: &'a Dictionary,
+    lang: Option<&'a LangCode>,
+    query: &'a str,
+}
+
+impl<'a> Ctx<'a> {
+    fn new(dict: &'a Dictionary, lang: Option<&'a LangCode>, query: &'a str) -> Self {
+        Ctx { dict, lang, query }
+    }
+
+    /// Closest spellings from the installed packs; none without a pack.
+    fn did_you_mean(&self) -> Vec<qamus_core::Suggestion> {
+        self.dict
+            .fuzzy(self.query, self.lang, DID_YOU_MEAN)
+            .unwrap_or_default()
+    }
+}
+
+/// Most "did you mean" spellings shown for a word that was not found.
+const DID_YOU_MEAN: usize = 5;
+
 /// Print a result (text or JSON) or the not-found outcome.
 fn show<T: Serialize>(
     found: Option<T>,
-    query: &str,
+    ctx: &Ctx,
     output: &Output,
     render: impl FnOnce(&T) -> String,
     r: &Renderer,
@@ -509,11 +574,18 @@ fn show<T: Serialize>(
             Ok(FOUND)
         }
         None if output.json => {
-            output.print(format!("{}\n", not_found_json(query)))?;
+            output.print(format!(
+                "{}\n",
+                not_found_json(ctx.query, &ctx.did_you_mean())
+            ))?;
             Ok(NOT_FOUND)
         }
         None => {
-            writeln!(anstream::stderr(), "{}", r.not_found(query))?;
+            let mut err = anstream::stderr();
+            writeln!(err, "{}", r.not_found(ctx.query))?;
+            if let Some(line) = r.did_you_mean(&ctx.did_you_mean()) {
+                writeln!(err, "{line}")?;
+            }
             Ok(NOT_FOUND)
         }
     }
@@ -621,8 +693,16 @@ fn cache(action: CacheAction, output: &Output) -> anyhow::Result<u8> {
     Ok(FOUND)
 }
 
-fn not_found_json(query: &str) -> String {
-    serde_json::json!({ "schema": JSON_SCHEMA_VERSION, "found": false, "query": query }).to_string()
+fn not_found_json(query: &str, did_you_mean: &[qamus_core::Suggestion]) -> String {
+    let mut v =
+        serde_json::json!({ "schema": JSON_SCHEMA_VERSION, "found": false, "query": query });
+    if !did_you_mean.is_empty() {
+        v["did_you_mean"] = did_you_mean
+            .iter()
+            .map(|s| serde_json::json!({ "word": s.word, "lang": s.lang }))
+            .collect();
+    }
+    v.to_string()
 }
 
 /// Errors in --json mode go to stdout as JSON too, so scripts parse one stream.

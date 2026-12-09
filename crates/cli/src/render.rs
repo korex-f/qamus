@@ -212,6 +212,17 @@ impl Renderer {
         format!("{ERR}Not found:{ERR:#} no entry for “{query}”.")
     }
 
+    /// "Did you mean: a, b?" (words once each); `None` when there are none.
+    pub fn did_you_mean(&self, s: &[qamus_core::Suggestion]) -> Option<String> {
+        let mut words: Vec<&str> = Vec::new();
+        for x in s {
+            if !words.contains(&x.word.as_str()) {
+                words.push(&x.word);
+            }
+        }
+        (!words.is_empty()).then(|| format!("{DIM}Did you mean:{DIM:#} {}?", words.join(", ")))
+    }
+
     pub fn stats(&self, s: &Stats) -> String {
         let mut o = String::new();
         let path = s

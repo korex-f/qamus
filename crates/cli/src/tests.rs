@@ -162,6 +162,47 @@ fn suggestions_serialize_as_documented() {
     );
 }
 
+fn fuzzy(word: &str, l: &str) -> Suggestion {
+    Suggestion {
+        word: word.into(),
+        lang: code(l),
+        matched: SuggestMatch::Fuzzy,
+    }
+}
+
+#[test]
+fn not_found_json_lists_close_spellings_only_when_there_are_some() {
+    let v: serde_json::Value = serde_json::from_str(&not_found_json("hous", &[])).unwrap();
+    assert_eq!(
+        v,
+        serde_json::json!({"schema": 2, "found": false, "query": "hous"})
+    );
+    let v: serde_json::Value = serde_json::from_str(&not_found_json(
+        "hous",
+        &[fuzzy("house", "en"), fuzzy("hour", "en")],
+    ))
+    .unwrap();
+    assert_eq!(
+        v["did_you_mean"],
+        serde_json::json!([{"word": "house", "lang": "en"}, {"word": "hour", "lang": "en"}])
+    );
+    assert_eq!(v["found"], false);
+}
+
+#[test]
+fn did_you_mean_text_lists_each_word_once() {
+    let r = Renderer::new(vec![]);
+    assert_eq!(r.did_you_mean(&[]), None);
+    let t = r
+        .did_you_mean(&[
+            fuzzy("main", "en"),
+            fuzzy("main", "fr"),
+            fuzzy("maison", "fr"),
+        ])
+        .unwrap();
+    assert_eq!(plain(t), "Did you mean: main, maison?");
+}
+
 // ---- renderer ----------------------------------------------------------------
 
 fn code(c: &str) -> LangCode {
