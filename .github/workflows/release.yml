@@ -166,6 +166,22 @@ jobs:
           cargo deb -p qamus --no-build --no-strip --target "$TARGET" --output "out/qamus_${VERSION}_${{ matrix.deb_arch }}.deb"
           cargo generate-rpm -p crates/cli --target "$TARGET" --output "out/qamus-${VERSION}-1.${{ matrix.rpm_arch }}.rpm"
 
+      # Install the .deb on the (native) runner and check what it put where;
+      # list the .rpm's contents (no rpm-based runner to install it on).
+      - name: Check the packages
+        if: matrix.linux
+        run: |
+          deb="out/qamus_${VERSION}_${{ matrix.deb_arch }}.deb"
+          dpkg-deb --info "$deb"
+          sudo dpkg -i "$deb"
+          qamus --version
+          test -f /usr/share/man/man1/qamus.1.gz
+          test -f /usr/share/bash-completion/completions/qamus
+          sudo dpkg -r qamus
+          sudo apt-get install -y rpm
+          rpm -qip "out/qamus-${VERSION}-1.${{ matrix.rpm_arch }}.rpm"
+          rpm -qlp "out/qamus-${VERSION}-1.${{ matrix.rpm_arch }}.rpm"
+
       - uses: actions/upload-artifact@v4
         with:
           name: dist-${{ matrix.target }}
