@@ -20,12 +20,17 @@ Scope: an English↔French contextual bilingual dictionary (Oxford-Hachette styl
 - Shell completions (bash, zsh, fish) and a man page, installed by the PKGBUILD.
 
 ## Next (in order)
-1. **Publish `qamus` to the AUR** once account registration reopens (v0.1.2 PKGBUILD and .SRCINFO are ready).
-2. **Omarchy / Hyprland / Walker integration** (`qamus-omarchy`): a Walker (Elephant) provider and a "look up selected text" keybind, both consuming `--json` v2.
-3. **`qamus-bin` on the AUR**, built from GitHub Releases by CI (x86_64 and aarch64), so installing takes seconds instead of a source build.
-4. **TUI** (ratatui): `qamus tui` (or bare `qamus`), with search, results and history panes. History and favourites tables are shared later with the GTK app. Prefix search and autocomplete (FTS5).
-5. **GTK4 app** (`qamus-gtk`, `crates/gtk`, gtk4-rs / relm4) reading the same pack. Native bidi. AUR package, desktop file, icon and AppStream metadata.
-6. **Flathub** for the GTK app.
+1. **Release binaries** (`.github/workflows/release.yml`, on `v*` tags): static Linux musl binaries (x86_64, aarch64) and macOS (arm64, x86_64) as `.tar.gz` with the binary, completions, man page, README and licences, plus `.deb` and `.rpm` (cargo-deb, cargo-generate-rpm) and a `SHA256SUMS`, attached to the GitHub release.
+2. **Homebrew tap** (`korex-f/homebrew-tap`, `brew install korex-f/tap/qamus`, macOS and Linux) using the release binaries, updated by the release workflow.
+3. **Nix flake** (`nix run github:korex-f/qamus`); a nixpkgs PR later.
+4. **Omarchy / Hyprland / Walker integration** (`qamus-omarchy`): a Walker (Elephant) provider and a "look up selected text" keybind, both consuming `--json` v2.
+5. **TUI** (ratatui): `qamus tui` (or bare `qamus`), with search, results and history panes. History and favourites tables are shared later with the GTK app. Prefix search and autocomplete (FTS5).
+6. **GTK4 app** (`qamus-gtk`, `crates/gtk`, gtk4-rs / relm4) reading the same pack. Native bidi. AUR package, desktop file, icon and AppStream metadata.
+7. **Flathub** for the GTK app.
+
+## On hold
+- **AUR:** `qamus` (the v0.1.2 PKGBUILD and .SRCINFO in `packaging/aur/qamus` are tested) and `qamus-bin` (from the release binaries), once AUR account registration reopens.
+- **crates.io** (`cargo install qamus`), Fedora COPR, openSUSE OBS; official Debian/Fedora packages only on demand.
 
 ## Future languages
 Adding a language means building a pack and adding a `languages` row, with no code rewrite.
