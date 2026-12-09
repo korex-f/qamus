@@ -52,14 +52,17 @@
             export HOME=$TMPDIR
           '';
 
-          # rusqlite is "bundled" (C, built by the stdenv compiler). rustls uses
-          # aws-lc-sys; nixpkgs' Rust build sets AWS_LC_SYS_USE_SYSTEM=1, so it
-          # links nixpkgs' aws-lc instead of compiling its vendored copy.
+          # nixpkgs' Rust build makes C-library crates link system libraries
+          # (AWS_LC_SYS_USE_SYSTEM=1, and libsqlite3-sys via pkg-config) instead
+          # of compiling their vendored copies, so provide both from nixpkgs.
           nativeBuildInputs = [
             pkgs.installShellFiles
             pkgs.pkg-config
           ];
-          buildInputs = [ pkgs.aws-lc ];
+          buildInputs = [
+            pkgs.aws-lc
+            pkgs.sqlite
+          ];
 
           # Completions and the man page come from the binary's own clap command.
           postInstall = lib.optionalString (pkgs.stdenv.buildPlatform.canExecute pkgs.stdenv.hostPlatform) ''
