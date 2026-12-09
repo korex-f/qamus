@@ -156,7 +156,7 @@ jobs:
         if: matrix.linux
         uses: taiki-e/install-action@v2
         with:
-          tool: cargo-deb@3,cargo-generate-rpm@0.16
+          tool: cargo-deb@3.8.0,cargo-generate-rpm@0.21.1
 
       # The packagers reuse the musl binary built above (no rebuild). Asset
       # paths in crates/cli/Cargo.toml point at target/assets/.
