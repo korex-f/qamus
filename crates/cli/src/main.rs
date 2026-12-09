@@ -29,6 +29,8 @@ Examples:
   qamus run --def               full monolingual definition
   qamus course -l fr            only the French headword
   qamus run --json              stable JSON for scripts (schema 2)
+  qamus run --offline           packs only, never the network
+  qamus suggest hou             prefix completions (word<TAB>lang)
   qamus data install en-fr      download the offline data pack
   qamus --about                 licences, data credits, paths
 
@@ -147,6 +149,8 @@ enum Command {
         #[command(subcommand)]
         action: CacheAction,
     },
+    /// Prefix completions from the installed packs (fast, offline).
+    Suggest(SuggestArgs),
     /// Print a shell completion script to stdout.
     Completions {
         /// Shell to generate the script for.
@@ -183,6 +187,30 @@ struct LookupArgs {
     /// Ignore the online cache and refetch (online definitions only).
     #[arg(long)]
     refresh: bool,
+
+    /// Never use the network: packs only, a word they lack is not found
+    /// (also on when $QAMUS_OFFLINE is 1 or true).
+    #[arg(long)]
+    offline: bool,
+}
+
+#[derive(Args)]
+struct SuggestArgs {
+    /// Typed prefix (case and diacritics are ignored).
+    #[arg(value_name = "PREFIX")]
+    prefix: Vec<String>,
+
+    /// Most suggestions to print (1 to 50).
+    #[arg(long, default_value_t = 10, value_name = "N")]
+    limit: usize,
+
+    /// Restrict the language of the headwords.
+    #[arg(short, long = "lang", value_name = "CODE")]
+    lang: Option<LangCode>,
+
+    /// Print JSON (schema 2) instead of `word<TAB>lang` lines.
+    #[arg(long)]
+    json: bool,
 }
 
 #[derive(Subcommand)]
@@ -359,6 +387,10 @@ fn main() -> ExitCode {
                 output.json = args.json;
                 lookup(args, &output)
             }
+            Some(Command::Suggest(args)) => {
+                output.json = args.json;
+                suggest(args, &output)
+            }
             Some(Command::Data { action }) => data(action, &mut output),
             Some(Command::Cache { action }) => cache(action, &output),
             Some(Command::Completions { shell }) => shellgen::completions(shell),
@@ -392,19 +424,30 @@ fn is_broken_pipe(err: &anyhow::Error) -> bool {
     })
 }
 
-fn open_dictionary(lang: Option<&LangCode>, refresh: bool) -> anyhow::Result<Dictionary> {
+/// `--offline`, else `$QAMUS_OFFLINE` ("1" or "true" is on).
+fn resolve_offline(flag: bool, env: Option<&str>) -> bool {
+    flag || env.is_some_and(|v| matches!(v.trim().to_ascii_lowercase().as_str(), "1" | "true"))
+}
+
+fn open_dictionary(
+    lang: Option<&LangCode>,
+    refresh: bool,
+    offline: bool,
+) -> anyhow::Result<Dictionary> {
     let cache = Cache::open_default().context("opening the cache")?;
     let langs = lang.map_or_else(default_langs, |l| vec![l.clone()]);
     Ok(
         Dictionary::new(cache, vec![Box::new(WiktionarySource::new(langs))])
             .with_packs(Pack::open_all().context("opening the installed data packs")?)
-            .with_refresh(refresh),
+            .with_refresh(refresh)
+            .offline(offline),
     )
 }
 
 fn lookup(args: LookupArgs, output: &Output) -> anyhow::Result<u8> {
     let query = args.words.join(" ");
-    let mut dict = open_dictionary(args.lang.as_ref(), args.refresh)?;
+    let offline = resolve_offline(args.offline, std::env::var("QAMUS_OFFLINE").ok().as_deref());
+    let mut dict = open_dictionary(args.lang.as_ref(), args.refresh, offline)?;
     let mut langs = Vec::new();
     for p in dict.packs() {
         langs.extend(p.languages()?);
@@ -422,6 +465,26 @@ fn lookup(args: LookupArgs, output: &Output) -> anyhow::Result<u8> {
         let found = dict.overview(&query, lang.as_ref())?;
         show(found, &query, output, |e| r.overview(e), &r)
     }
+}
+
+fn suggest(args: SuggestArgs, output: &Output) -> anyhow::Result<u8> {
+    let prefix = args.prefix.join(" ");
+    let dict = Dictionary::new(Cache::open_in_memory()?, Vec::new())
+        .with_packs(Pack::open_all().context("opening the installed data packs")?);
+    let found = dict.suggest(&prefix, args.lang.as_ref(), args.limit)?;
+    if args.json {
+        let doc = serde_json::json!({
+            "schema": JSON_SCHEMA_VERSION, "query": prefix, "suggestions": found,
+        });
+        output.print(format!("{}\n", serde_json::to_string_pretty(&doc)?))?;
+    } else {
+        let mut text = String::new();
+        for s in &found {
+            text.push_str(&format!("{}\t{}\n", s.word, s.lang));
+        }
+        output.print(text)?;
+    }
+    Ok(FOUND)
 }
 
 /// Print a result (text or JSON) or the not-found outcome.

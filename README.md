@@ -122,6 +122,8 @@ Without a pack, `qamus <word>` still shows definitions fetched from Wiktionary (
 | `--color auto\|always\|never` | Colour control |
 | `--style auto\|full\|plain` | `full` draws a bat-style frame, `plain` is unframed text for scripts; `auto` frames on a terminal (env `QAMUS_STYLE`) |
 | `--refresh` | Ignore the online cache and refetch (online definitions only) |
+| `--offline` | Never use the network: packs only, an unknown word is not found (also env `QAMUS_OFFLINE=1`) |
+| `qamus suggest <prefix>` | Prefix completions from the installed packs, `word<TAB>lang` per line (`--limit N`, `-l <code>`, `--json`) |
 | `--about` | Version, licences, installed data, credits and paths |
 | `qamus data install\|list\|remove` | Manage data packs (`list` takes `--json`) |
 | `qamus cache stats\|clear` | Inspect or clear the online cache (`stats` takes `--json`) |
@@ -151,6 +153,8 @@ On a terminal, long output goes through `$PAGER` (default `less -FRX`, which exi
 ```
 
 (abridged: real output also has `pronunciations`, `forms`, `examples`, `pack` and more). Exit codes: `0` found, `1` not found (`{"schema":2,"found":false,"query":…}`), `2` error (`{"schema":2,"found":false,"error":{"kind","message"}}` on stdout). Optional fields may be added at any time; renaming, removing or retyping a field bumps `schema`. The full contract is in [AGENTS.md](AGENTS.md#json-contract-v2).
+
+`qamus suggest` is meant for launchers that complete as you type: it reads the packs only, matches ignoring case and accents, and lists exact headwords first, then lemmas of an inflected form (`ran` gives `run`), then headwords starting with the prefix (shortest first). Its `--json` is `{"schema":2,"query":"hou","suggestions":[{"word":"house","lang":"en","matched":"prefix"}]}` (`matched`: `exact`, `inflection` or `prefix`). It exits 0 even with no suggestions and 2 with an error (for example no pack installed). With `--offline`, a word absent from the packs is exit 1, and with no pack installed it is an error (`no_pack`).
 
 ## How entries are built, and the limits
 

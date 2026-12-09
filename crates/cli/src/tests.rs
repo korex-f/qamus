@@ -109,6 +109,59 @@ fn clap_accepts_the_normalized_forms() {
     assert!(Cli::try_parse_from(["qamus", "lookup", "run", "--xx"]).is_err());
 }
 
+#[test]
+fn suggest_is_a_subcommand_and_offline_a_lookup_flag() {
+    let subs = subcommand_names();
+    assert!(subs.contains(&"suggest".to_string()));
+    let norm = |a: &[&str]| -> Vec<String> {
+        normalize_args(a.iter().map(OsString::from).collect(), &subs, &[])
+            .into_iter()
+            .map(|a| a.to_string_lossy().into_owned())
+            .collect()
+    };
+    assert_eq!(norm(&["suggest", "hou"]), ["suggest", "hou"]);
+    assert_eq!(
+        norm(&["--no-pager", "suggest", "hou", "--json"]),
+        ["--no-pager", "suggest", "hou", "--json"]
+    );
+    assert_eq!(norm(&["--offline", "run"]), ["lookup", "--offline", "run"]);
+
+    let cli = Cli::try_parse_from(["qamus", "suggest", "hou", "--limit", "5", "-l", "fr"]).unwrap();
+    let Some(Command::Suggest(a)) = cli.command else {
+        panic!("suggest expected");
+    };
+    assert_eq!((a.prefix, a.limit), (vec!["hou".to_string()], 5));
+    assert_eq!(a.lang.unwrap().as_str(), "fr");
+    let cli = Cli::try_parse_from(["qamus", "lookup", "run", "--offline"]).unwrap();
+    let Some(Command::Lookup(a)) = cli.command else {
+        panic!("lookup expected");
+    };
+    assert!(a.offline);
+}
+
+#[test]
+fn offline_flag_or_env() {
+    assert!(resolve_offline(true, None));
+    assert!(resolve_offline(false, Some("1")));
+    assert!(resolve_offline(false, Some("TRUE")));
+    assert!(!resolve_offline(false, Some("0")));
+    assert!(!resolve_offline(false, None));
+}
+
+#[test]
+fn suggestions_serialize_as_documented() {
+    let v = serde_json::to_value(vec![Suggestion {
+        word: "house".into(),
+        lang: code("en"),
+        matched: SuggestMatch::Prefix,
+    }])
+    .unwrap();
+    assert_eq!(
+        v,
+        serde_json::json!([{"word": "house", "lang": "en", "matched": "prefix"}])
+    );
+}
+
 // ---- renderer ----------------------------------------------------------------
 
 fn code(c: &str) -> LangCode {

@@ -246,3 +246,23 @@ pub struct Overview {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub notice: Option<String>,
 }
+
+/// How a [`Suggestion`] matched the typed prefix.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum SuggestMatch {
+    /// The normalized prefix is the headword.
+    Exact,
+    /// The prefix is an inflected form of this lemma ("ran" gives run).
+    Inflection,
+    /// The headword starts with the prefix.
+    Prefix,
+}
+
+/// One completion candidate from [`crate::Dictionary::suggest`].
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct Suggestion {
+    pub word: String,
+    pub lang: LangCode,
+    pub matched: SuggestMatch,
+}

@@ -337,3 +337,82 @@ fn pronunciations_untagged_kept_only_without_tagged() {
         [pr("/b/", &["BrE"])]
     );
 }
+
+fn suggest_pack() -> Pack {
+    let conn = testpack::connection();
+    conn.execute_batch(
+        "INSERT INTO headwords (id, lang, word, word_norm) VALUES
+           (10,'fr','élève','eleve'),(11,'en','Runner','runner'),
+           (12,'en','running','running'),(13,'fr','courage','courage');
+         INSERT INTO form_index VALUES ('run',4,'x');",
+    )
+    .unwrap();
+    Pack::from_connection(conn).unwrap()
+}
+
+fn words(v: &[Suggestion]) -> Vec<(&str, &str, SuggestMatch)> {
+    v.iter()
+        .map(|s| (s.word.as_str(), s.lang.as_str(), s.matched))
+        .collect()
+}
+
+#[test]
+fn suggest_orders_exact_inflection_then_prefix_by_length() {
+    let p = suggest_pack();
+    let s = p.suggest("run", None, 10).unwrap();
+    assert_eq!(
+        words(&s),
+        vec![
+            ("run", "en", SuggestMatch::Exact),
+            ("course", "en", SuggestMatch::Inflection),
+            ("Runner", "en", SuggestMatch::Prefix),
+            ("running", "en", SuggestMatch::Prefix),
+        ]
+    );
+    let s = p.suggest("ran", None, 10).unwrap();
+    assert_eq!(words(&s), vec![("run", "en", SuggestMatch::Inflection)]);
+}
+
+#[test]
+fn suggest_ignores_case_and_diacritics_and_dedupes() {
+    let p = suggest_pack();
+    let s = p.suggest("ELE", None, 10).unwrap();
+    assert_eq!(words(&s), vec![("élève", "fr", SuggestMatch::Prefix)]);
+    // "course" exists in en and fr: each once, never twice.
+    let s = p.suggest("course", None, 10).unwrap();
+    assert_eq!(s.len(), 2);
+    let s = p.suggest("cour", Some(&lang("fr")), 10).unwrap();
+    assert_eq!(
+        words(&s),
+        vec![
+            ("courir", "fr", SuggestMatch::Prefix),
+            ("course", "fr", SuggestMatch::Prefix),
+            ("courage", "fr", SuggestMatch::Prefix),
+        ]
+    );
+}
+
+#[test]
+fn suggest_limit_and_empty_prefix() {
+    let p = suggest_pack();
+    assert_eq!(p.suggest("c", None, 2).unwrap().len(), 2);
+    assert_eq!(p.suggest("c", None, 0).unwrap().len(), 1);
+    assert!(p.suggest("  ", None, 10).unwrap().is_empty());
+    assert!(p.suggest("zzz", None, 10).unwrap().is_empty());
+}
+
+#[test]
+fn suggest_prefix_query_uses_the_index() {
+    let p = suggest_pack();
+    let plan: Vec<String> = p
+        .conn
+        .prepare("EXPLAIN QUERY PLAN SELECT word, lang FROM headwords WHERE word_norm > ?1 AND word_norm < ?2 AND (?3 IS NULL OR lang = ?3) ORDER BY length(word), word LIMIT ?4")
+        .unwrap()
+        .query_map(rusqlite::params!["a", "b", None::<String>, 5], |r| {
+            r.get::<_, String>(3)
+        })
+        .unwrap()
+        .map(Result::unwrap)
+        .collect();
+    assert!(plan.join(";").contains("headwords_norm"), "{plan:?}");
+}
