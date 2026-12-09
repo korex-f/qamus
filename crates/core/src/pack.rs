@@ -32,6 +32,8 @@ pub const PACK_SCHEMA_VERSION: u32 = 1;
 const CARD_SENSES: usize = 2;
 /// Cards: most synonyms listed.
 const CARD_SYNONYMS: usize = 8;
+/// Most suggestions one call may return.
+pub const MAX_SUGGEST: usize = 50;
 
 /// A language declared by a pack.
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
@@ -247,6 +249,68 @@ impl Pack {
                 .collect();
         }
         Ok(Vec::new())
+    }
+
+    /// Completion candidates for a typed prefix: exact headwords
+    /// (`word_norm` equals the key), lemmas whose inflected form equals the
+    /// key, then headwords that start with the key (shortest first, then
+    /// alphabetical), deduplicated by (word, lang). The key is
+    /// [`search_key`], so case and diacritics do not matter. At most `limit`
+    /// (clamped to 1..=50); an empty prefix gives none.
+    pub fn suggest(
+        &self,
+        prefix: &str,
+        lang: Option<&LangCode>,
+        limit: usize,
+    ) -> Result<Vec<Suggestion>, Error> {
+        let key = search_key(prefix);
+        if key.is_empty() {
+            return Ok(Vec::new());
+        }
+        let limit = limit.clamp(1, MAX_SUGGEST);
+        let lang = lang.map(LangCode::as_str);
+        let upper = format!("{key}\u{10FFFF}");
+        let tiers: [(&str, SuggestMatch); 3] = [
+            (
+                "SELECT word, lang FROM headwords WHERE word_norm = ?1 AND (?3 IS NULL OR lang = ?3) \
+                 ORDER BY lang, id LIMIT ?4",
+                SuggestMatch::Exact,
+            ),
+            (
+                "SELECT h.word, h.lang FROM form_index f JOIN headwords h ON h.id = f.headword_id \
+                 WHERE f.form_norm = ?1 AND (?3 IS NULL OR h.lang = ?3) ORDER BY h.lang, h.id LIMIT ?4",
+                SuggestMatch::Inflection,
+            ),
+            (
+                "SELECT word, lang FROM headwords WHERE word_norm > ?1 AND word_norm < ?2 \
+                 AND (?3 IS NULL OR lang = ?3) ORDER BY length(word), word LIMIT ?4",
+                SuggestMatch::Prefix,
+            ),
+        ];
+        let mut out: Vec<Suggestion> = Vec::new();
+        for (sql, matched) in tiers {
+            if out.len() >= limit {
+                break;
+            }
+            let rows = self
+                .conn
+                .prepare_cached(sql)?
+                .query_map(params![key, upper, lang, (limit + 8) as i64], |r| {
+                    Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?))
+                })?
+                .collect::<Result<Vec<_>, _>>()?;
+            for (word, l) in rows {
+                let l = parse_lang(&l)?;
+                if out.len() < limit && !out.iter().any(|s| s.word == word && s.lang == l) {
+                    out.push(Suggestion {
+                        word,
+                        lang: l,
+                        matched,
+                    });
+                }
+            }
+        }
+        Ok(out)
     }
 
     /// Assemble the Oxford-Hachette-style entry of `hit` towards `target`.

@@ -4,13 +4,14 @@ use crate::Error;
 use crate::cache::{Cache, Ttl, now_unix};
 use crate::entry::{
     BilingualEntry, Card, CardSense, DefinitionEntry, DefinitionSection, DefinitionSense,
-    ExamplePair, ExampleSource, Matched, Overview,
+    ExamplePair, ExampleSource, Matched, Overview, SuggestMatch, Suggestion,
 };
 use crate::model::{
     Entry, JSON_SCHEMA_VERSION, LangCode, LanguageSection, LookupResult, MatchKind, Provenance,
     Sense, lang_name,
 };
 use crate::normalize::{clean_query, strip_diacritics};
+use crate::pack::MAX_SUGGEST;
 use crate::pack::Pack;
 use crate::source::{Source, SourceError, SourceKind};
 
@@ -29,6 +30,7 @@ pub struct Dictionary {
     ttl: Ttl,
     clock: fn() -> i64,
     refresh: bool,
+    offline: bool,
 }
 
 /// Shown by [`Dictionary::overview`] when it falls back to REST because no
@@ -73,12 +75,21 @@ impl Dictionary {
             ttl: Ttl::default(),
             clock: now_unix,
             refresh: false,
+            offline: false,
         }
     }
 
     /// Bypass fresh REST cache entries (packs are unaffected).
     pub fn with_refresh(mut self, refresh: bool) -> Self {
         self.refresh = refresh;
+        self
+    }
+
+    /// Never use the REST source: lookups read the packs only, and a word no
+    /// pack has is "not found". With no pack installed, `overview` and
+    /// `definition` fail with [`Error::NoPack`] (like `bilingual`).
+    pub fn offline(mut self, offline: bool) -> Self {
+        self.offline = offline;
         self
     }
 
@@ -126,6 +137,9 @@ impl Dictionary {
         query: &str,
         lang: Option<&LangCode>,
     ) -> Result<Option<Overview>, Error> {
+        if self.offline {
+            self.require_packs()?;
+        }
         let mut targets: Vec<LangCode> = Vec::new();
         for pack in &self.packs {
             for l in pack.languages()? {
@@ -219,6 +233,9 @@ impl Dictionary {
         query: &str,
         lang: Option<LangCode>,
     ) -> Result<Option<DefinitionEntry>, Error> {
+        if self.offline {
+            self.require_packs()?;
+        }
         for pack in &self.packs {
             if let Some(hit) = pack.find(query, lang.as_ref())?.into_iter().next() {
                 let mut entry = pack.definition(&hit)?;
@@ -236,6 +253,9 @@ impl Dictionary {
         query: &str,
         lang: Option<&LangCode>,
     ) -> Result<Option<DefinitionEntry>, Error> {
+        if self.offline {
+            return Ok(None);
+        }
         let opts = LookupOptions {
             langs: lang.cloned().into_iter().collect(),
             refresh: self.refresh,
@@ -243,6 +263,45 @@ impl Dictionary {
         Ok(self
             .lookup(query, &opts)?
             .and_then(|res| definition_from_rest(res, lang)))
+    }
+
+    /// Prefix suggestions across the installed packs (see
+    /// [`Pack::suggest`]): exact headwords, then lemmas of an inflected form,
+    /// then prefix matches (shortest first). `limit` is clamped to 1..=50.
+    /// [`Error::NoPack`] when no pack is installed.
+    pub fn suggest(
+        &self,
+        prefix: &str,
+        lang: Option<&LangCode>,
+        limit: usize,
+    ) -> Result<Vec<Suggestion>, Error> {
+        self.require_packs()?;
+        let limit = limit.clamp(1, MAX_SUGGEST);
+        let mut all: Vec<Suggestion> = Vec::new();
+        for pack in &self.packs {
+            all.extend(pack.suggest(prefix, lang, limit)?);
+        }
+        let rank = |s: &Suggestion| match s.matched {
+            SuggestMatch::Exact => 0,
+            SuggestMatch::Inflection => 1,
+            SuggestMatch::Prefix => 2,
+        };
+        all.sort_by_cached_key(|s| {
+            let len = if s.matched == SuggestMatch::Prefix {
+                s.word.chars().count()
+            } else {
+                0
+            };
+            (rank(s), len, s.word.clone())
+        });
+        let mut out: Vec<Suggestion> = Vec::new();
+        for s in all {
+            if !out.iter().any(|o| o.word == s.word && o.lang == s.lang) {
+                out.push(s);
+            }
+        }
+        out.truncate(limit);
+        Ok(out)
     }
 
     fn require_packs(&self) -> Result<(), Error> {
@@ -705,5 +764,42 @@ mod tests {
         assert_eq!(headword, "maison");
         assert_eq!(senses[0].gloss, "house");
         assert!(d.overview("zzqqxx", None).unwrap().is_none());
+    }
+
+    #[test]
+    fn offline_never_touches_the_rest_source() {
+        let mut m = Mock::default();
+        m.pages
+            .insert("maison".into(), vec![entry("maison", "fr", "house")]);
+        // No pack: overview and definition fail with NoPack, nothing fetched.
+        let mut d = dict(m).offline(true);
+        assert!(matches!(d.overview("maison", None), Err(Error::NoPack)));
+        assert!(matches!(d.definition("maison", None), Err(Error::NoPack)));
+
+        // With a pack: packs answer, an unknown word is not found.
+        let mut d = Dictionary::new(
+            Cache::open_in_memory().unwrap(),
+            vec![Box::new(Mock::default())],
+        )
+        .with_packs(vec![crate::pack::testpack::pack()])
+        .offline(true);
+        assert!(d.overview("run", None).unwrap().is_some());
+        assert!(d.definition("run", None).unwrap().is_some());
+        assert!(d.overview("maison", None).unwrap().is_none());
+        assert!(d.definition("maison", None).unwrap().is_none());
+    }
+
+    #[test]
+    fn suggest_merges_packs_and_needs_one() {
+        assert!(matches!(
+            dict(Mock::default()).suggest("ru", None, 5),
+            Err(Error::NoPack)
+        ));
+        let d = pack_dict();
+        let s = d.suggest("cou", None, 50).unwrap();
+        assert_eq!(s.len(), 3);
+        assert!(s.iter().all(|x| x.matched == SuggestMatch::Prefix));
+        assert_eq!(d.suggest("run", None, 1).unwrap()[0].word, "run");
+        assert!(d.suggest("", None, 5).unwrap().is_empty());
     }
 }
