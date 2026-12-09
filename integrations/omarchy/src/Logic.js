@@ -142,6 +142,19 @@ function parsePreview(text, exitCode) {
   return { state: "ok", view: buildView(doc), error: null }
 }
 
+// True when `gloss` equals (trimmed, case-insensitive) a shown translation
+// word of the same part of speech (an empty pos matches any).
+function repeatsTranslation(translations, pos, gloss) {
+  var g = gloss.trim().toLowerCase()
+  for (var i = 0; i < translations.length; i++) {
+    var t = translations[i]
+    if (pos && t.pos && t.pos !== pos) continue
+    for (var k = 0; k < t.items.length; k++)
+      if (t.items[k].word.trim().toLowerCase() === g) return true
+  }
+  return false
+}
+
 function buildView(doc) {
   var cards = doc.cards
   var view = { headword: "", lang: "", ipa: "", targetLang: "", translations: [], definitions: [], synonyms: [], notice: clean(doc.notice, MAX_MESSAGE) }
@@ -151,13 +164,6 @@ function buildView(doc) {
     view.headword = clean(def.headword, MAX_WORD)
     view.lang = LANG_RE.test(def.lang) ? def.lang : ""
     view.ipa = pronunciation(def.pronunciations)
-    var senses = Array.isArray(def.senses) ? def.senses : []
-    for (var i = 0; i < senses.length && view.definitions.length < MAX_DEFINITIONS; i++) {
-      var d = senses[i]
-      if (!d || typeof d.gloss !== "string") continue
-      var gloss = clean(d.gloss, MAX_TEXT)
-      if (gloss) view.definitions.push({ pos: clean(d.pos_label, 32), gloss: gloss })
-    }
   }
 
   var tr = firstCard(cards, "translation")
@@ -179,6 +185,19 @@ function buildView(doc) {
       }
       if (items.length)
         view.translations.push({ pos: clean(grp.pos_label, 32), indicator: clean(grp.indicator, 60), items: items })
+    }
+  }
+
+  // Definitions come last: a French sense whose gloss is the translation
+  // already shown for the same part of speech would only repeat it.
+  if (def) {
+    var senses = Array.isArray(def.senses) ? def.senses : []
+    for (var i = 0; i < senses.length && view.definitions.length < MAX_DEFINITIONS; i++) {
+      var d = senses[i]
+      if (!d || typeof d.gloss !== "string") continue
+      var gloss = clean(d.gloss, MAX_TEXT)
+      var pos = clean(d.pos_label, 32)
+      if (gloss && !repeatsTranslation(view.translations, pos, gloss)) view.definitions.push({ pos: pos, gloss: gloss })
     }
   }
 

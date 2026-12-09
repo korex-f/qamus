@@ -89,7 +89,7 @@ bin/test
 
 runs the logic tests (`tests/tst_logic.qml`, with `qmltestrunner`, offscreen), checks that every UI string exists in both catalogs and that every `Text` is `Text.PlainText`, and runs `omarchy plugin validate`. The parsing, bounding and request-guard logic lives in `src/Logic.js`.
 
-For development only, the `QAMUS_BIN` environment variable of the shell process overrides the `qamus` binary the overlay runs.
+For development only, the `QAMUS_BIN` environment variable of the shell process overrides the `qamus` binary the overlay runs. A one-line file `dev-qamus-bin` (the path of a qamus binary) next to `manifest.json` does the same and wins over `QAMUS_BIN`; it is git-ignored and never part of a release, so the published plugin always uses `qamus` from `PATH`.
 
 All text from qamus is treated as untrusted: outputs over 256 KB are ignored, lists and strings are capped, control characters are removed, and everything is shown as plain text. Commands are argument vectors; the one command that goes through a shell (the terminal launcher) has each part quoted.
 

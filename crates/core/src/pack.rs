@@ -32,6 +32,17 @@ pub const PACK_SCHEMA_VERSION: u32 = 1;
 const CARD_SENSES: usize = 2;
 /// Cards: most synonyms listed.
 const CARD_SYNONYMS: usize = 8;
+/// Headwords of a prefix range ranked by popularity (the shortest first).
+const SUGGEST_CANDIDATES: usize = 800;
+/// SQL: 1 when the headword `h` starts with an ASCII capital.
+const CAP: &str = "(h.word GLOB '[A-Z]*')";
+/// SQL: popularity of headword `h` (its example rows, then its translation
+/// rows) as one sortable number; the `h` alias must expose `id`.
+const POP: &str = "((SELECT count(*) FROM examples e WHERE e.section_id IN \
+    (SELECT id FROM pos_sections WHERE headword_id = h.id)) * 1000 + \
+    (SELECT count(*) FROM translations t WHERE t.section_id IN \
+    (SELECT id FROM pos_sections WHERE headword_id = h.id)))";
+
 /// Most suggestions one call may return.
 pub const MAX_SUGGEST: usize = 50;
 
@@ -251,12 +262,17 @@ impl Pack {
         Ok(Vec::new())
     }
 
-    /// Completion candidates for a typed prefix: exact headwords
-    /// (`word_norm` equals the key), lemmas whose inflected form equals the
-    /// key, then headwords that start with the key (shortest first, then
-    /// alphabetical), deduplicated by (word, lang). The key is
-    /// [`search_key`], so case and diacritics do not matter. At most `limit`
-    /// (clamped to 1..=50); an empty prefix gives none.
+    /// Completion candidates for a typed prefix, deduplicated by (word,
+    /// lang): exact headwords (`word_norm` equals the key), lemmas whose
+    /// inflected form equals the key, then headwords that start with the key,
+    /// then capitalised lemmas reached through an inflection. Within a tier
+    /// the order is popularity: example rows, then translation rows, then
+    /// length (prefix tier). Unless the typed prefix starts with a capital,
+    /// capitalised headwords (proper nouns) rank after the others in their
+    /// tier. The prefix tier ranks the shortest [`SUGGEST_CANDIDATES`]
+    /// headwords of the index range. The key is [`search_key`], so case and
+    /// diacritics do not matter. At most `limit` (clamped to 1..=50); an
+    /// empty prefix gives none.
     pub fn suggest(
         &self,
         prefix: &str,
@@ -270,21 +286,47 @@ impl Pack {
         let limit = limit.clamp(1, MAX_SUGGEST);
         let lang = lang.map(LangCode::as_str);
         let upper = format!("{key}\u{10FFFF}");
-        let tiers: [(&str, SuggestMatch); 3] = [
+        // Demote capitalised headwords (proper nouns) unless the user typed a
+        // capital.
+        let demote = !prefix.trim().starts_with(char::is_uppercase) as i64;
+        let tiers: [(String, SuggestMatch); 4] = [
             (
-                "SELECT word, lang FROM headwords WHERE word_norm = ?1 AND (?3 IS NULL OR lang = ?3) \
-                 ORDER BY lang, id LIMIT ?4",
+                format!(
+                    "SELECT word, lang FROM (SELECT h.id, h.word, h.lang, {CAP} AS cap FROM headwords h \
+                     WHERE h.word_norm = ?1 AND (?3 IS NULL OR h.lang = ?3)) h \
+                     ORDER BY (cap AND ?5), {POP} DESC, lang, id LIMIT ?4"
+                ),
                 SuggestMatch::Exact,
             ),
             (
-                "SELECT h.word, h.lang FROM form_index f JOIN headwords h ON h.id = f.headword_id \
-                 WHERE f.form_norm = ?1 AND (?3 IS NULL OR h.lang = ?3) ORDER BY h.lang, h.id LIMIT ?4",
+                format!(
+                    "SELECT word, lang FROM (SELECT DISTINCT h.id, h.word, h.lang, {CAP} AS cap \
+                     FROM form_index f JOIN headwords h ON h.id = f.headword_id \
+                     WHERE f.form_norm = ?1 AND (?3 IS NULL OR h.lang = ?3)) h \
+                     WHERE NOT (cap AND ?5) ORDER BY {POP} DESC, lang, id LIMIT ?4"
+                ),
                 SuggestMatch::Inflection,
             ),
+            // Two stages: the SUGGEST_CANDIDATES shortest (lowercase first)
+            // headwords of the index range, then ranked by popularity.
             (
-                "SELECT word, lang FROM headwords WHERE word_norm > ?1 AND word_norm < ?2 \
-                 AND (?3 IS NULL OR lang = ?3) ORDER BY length(word), word LIMIT ?4",
+                format!(
+                    "SELECT word, lang FROM (SELECT h.id, h.word, h.lang, {CAP} AS cap FROM headwords h \
+                     WHERE h.word_norm > ?1 AND h.word_norm < ?2 AND (?3 IS NULL OR h.lang = ?3) \
+                     ORDER BY (cap AND ?5), length(h.word), h.word LIMIT {SUGGEST_CANDIDATES}) h \
+                     ORDER BY (cap AND ?5), {POP} DESC, length(word), word LIMIT ?4"
+                ),
                 SuggestMatch::Prefix,
+            ),
+            // Capitalised lemmas reached through an inflected form come last.
+            (
+                format!(
+                    "SELECT word, lang FROM (SELECT DISTINCT h.id, h.word, h.lang, {CAP} AS cap \
+                     FROM form_index f JOIN headwords h ON h.id = f.headword_id \
+                     WHERE f.form_norm = ?1 AND (?3 IS NULL OR h.lang = ?3)) h \
+                     WHERE cap AND ?5 ORDER BY {POP} DESC, lang, id LIMIT ?4"
+                ),
+                SuggestMatch::Inflection,
             ),
         ];
         let mut out: Vec<Suggestion> = Vec::new();
@@ -294,8 +336,8 @@ impl Pack {
             }
             let rows = self
                 .conn
-                .prepare_cached(sql)?
-                .query_map(params![key, upper, lang, (limit + 8) as i64], |r| {
+                .prepare_cached(&sql)?
+                .query_map(params![key, upper, lang, (limit + 8) as i64, demote], |r| {
                     Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?))
                 })?
                 .collect::<Result<Vec<_>, _>>()?;

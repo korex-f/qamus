@@ -80,9 +80,30 @@ TestCase {
     compare(r.view.translations.length, 2)
     compare(r.view.translations[0].indicator, "building")
     compare(r.view.translations[0].items[1].gender, "m")
-    compare(r.view.definitions[0].gloss, "house")
+    compare(r.view.definitions.length, 0)   // both glosses repeat a translation
     compare(r.view.synonyms.length, 2)
     compare(Logic.firstTranslation(r.view), "house")
+  }
+
+  function test_definitionsRepeatingTranslationsAreHidden() {
+    var doc = { found: true, cards: [
+      { kind: "definition", lang: "fr", headword: "x", senses: [
+        { pos_label: "noun", gloss: " HOUSE " },
+        { pos_label: "adjective", gloss: "house" },
+        { pos_label: "noun", gloss: "a building for living in" }] },
+      { kind: "translation", source_lang: "fr", target_lang: "en",
+        senses: [{ pos_label: "noun", translations: [{ word: "house" }] }] }
+    ] }
+    var d = Logic.parsePreview(JSON.stringify(doc), 0).view.definitions
+    // same pos + same gloss (case/space-insensitive) hidden; other pos kept
+    compare(d.length, 2)
+    compare(d[0].pos, "adjective")
+    compare(d[1].gloss, "a building for living in")
+    // English entries: definitions differ from the French translations
+    doc.cards[0].lang = "en"
+    doc.cards[1].target_lang = "fr"
+    doc.cards[1].senses[0].translations = [{ word: "maison" }]
+    compare(Logic.parsePreview(JSON.stringify(doc), 0).view.definitions.length, 3)
   }
 
   function test_previewAccents() {
