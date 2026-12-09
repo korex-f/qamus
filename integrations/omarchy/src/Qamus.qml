@@ -18,16 +18,9 @@ Item {
   property var shell: null
   property var manifest: null
 
-  // Development override only: a one-line file "dev-qamus-bin" next to the
-  // manifest (git-ignored, never shipped) or QAMUS_BIN. Normally "qamus" from PATH.
-  FileView {
-    id: devBin
-    path: Qt.resolvedUrl("../dev-qamus-bin").toString().replace(/^file:\/\//, "")
-    blockLoading: true
-    printErrors: false
-  }
-  readonly property string devBinPath: devBin.loaded ? String(devBin.text()).trim() : ""
-  readonly property string bin: devBinPath || Quickshell.env("QAMUS_BIN") || "qamus"
+  // Normally "qamus" from PATH; QAMUS_BIN overrides it (development only).
+  // To test a local build, link it as ~/.local/bin/qamus (ahead of /usr/bin).
+  readonly property string bin: Quickshell.env("QAMUS_BIN") || "qamus"
   readonly property string pluginId: (manifest && manifest.id) || "io.github.korex-f.qamus"
 
   property bool opened: false
