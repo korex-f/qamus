@@ -23,10 +23,15 @@ Scope: an English↔French contextual bilingual dictionary (Oxford-Hachette styl
 - Release binaries: static Linux musl (x86_64, aarch64) and macOS (arm64, x86_64) tarballs, `.deb`, `.rpm` and `SHA256SUMS` on every `v*` tag (`.github/workflows/release.yml`).
 - Homebrew tap: `brew install korex-f/tap/qamus` (https://github.com/korex-f/homebrew-tap), tested on macOS and Linux by the tap's own workflow.
 
+## Done in v0.1.4
+- `qamus suggest` (prefix suggestions ranked by popularity) and `--offline` / `QAMUS_OFFLINE`.
+- Nix flake (`nix run github:korex-f/qamus`), checked by `.github/workflows/nix.yml`.
+- Omarchy shell plugin, now its own repo: https://github.com/korex-f/qamus-shell (plugin id `io.github.korex-f.qamus`): an overlay with suggestions and an offline preview, a "look up selected text" key, a copy-a-word card under the pointer, and a Recent list (history). It talks to qamus only through `qamus suggest` and `qamus <word> --offline --json`, so that JSON contract must stay stable. Omarchy 4 replaced Walker, so no Walker/Elephant provider is planned.
+
 ## Next (in order)
-1. **Nix flake** (`nix run github:korex-f/qamus`); a nixpkgs PR later.
-2. **Omarchy integration** (`integrations/omarchy/`, plugin id `io.github.korex-f.qamus`): an overlay plugin for the Omarchy 4.x shell (Quickshell), with suggestions as you type (`qamus suggest`), an offline preview (`--offline --json`), Enter for the full entry in a floating terminal, copying the translation, a "look up selected text" keybind and an Omarchy menu entry, installed with `omarchy plugin add https://github.com/korex-f/qamus` (the plugin manifest is at the repo root). Omarchy 4 replaced Walker with its own launcher, so a Walker/Elephant provider (for Omarchy 3.x and other Hyprland setups) is not planned for now.
-3. **TUI** (ratatui): `qamus tui` (or bare `qamus`), with search, results and history panes. History and favourites tables are shared later with the GTK app. Prefix search and autocomplete (FTS5).
+1. **Omarchy marketplace submission** of qamus-shell (owner approves the issue text first; main of qamus-shell is frozen while it is reviewed).
+2. **TUI** (ratatui): `qamus tui` (or bare `qamus`), with search, results and history panes. History and favourites tables are shared later with the GTK app (and could replace the plugin's own history file).
+3. **Pronunciation audio.** Kaikki `sounds[]` carries Wikimedia Commons audio files (`ogg_url`/`mp3_url`, with accent tags) that the importer drops today. Store the file names per section (new pack migration, schema 2), expose them in the JSON (`pronunciations[].audio`, additive), add `qamus <word> --say [--accent BrE|AmE]` (downloads on demand from upload.wikimedia.org with the qamus User-Agent, cached in `$XDG_CACHE_HOME/qamus/audio/`, played with an available player such as `mpv`/`pw-play`), and a play key in the qamus-shell overlay. Licence: each file has its own Commons licence (mostly CC BY-SA / CC0), so keep the file name and credit the Commons page.
 4. **GTK4 app** (`qamus-gtk`, `crates/gtk`, gtk4-rs / relm4) reading the same pack. Native bidi. AUR package, desktop file, icon and AppStream metadata.
 5. **Flathub** for the GTK app.
 
@@ -50,5 +55,6 @@ Phase 1 had Arabic support that was removed in the scope change. It lived in git
 Any language with Kaikki coverage, once its pack and `languages` row exist.
 
 ## Ideas (unscheduled)
+- From other Omarchy dictionary plugins: save words to a vocabulary list exportable to Anki; "did you mean" (closest spellings when a word is not found, in core); a bar widget for the overlay (maybe a word of the day); OCR lookup of a screen region (tesseract).
 - Native-language definitions from fr.wiktionary (a different page structure; needs its own importer).
 - Smarter sense matching for Tatoeba pairs, for example using `_dis1` or embeddings.
