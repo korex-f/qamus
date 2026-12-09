@@ -1,0 +1,15 @@
+{
+  "schemaVersion": 1,
+  "id": "io.github.korex-f.qamus",
+  "name": "qamus",
+  "version": "0.1.0",
+  "author": "korex-f",
+  "license": "MIT OR Apache-2.0",
+  "description": "English and French dictionary overlay: type, preview, open the full entry or copy a translation",
+  "kinds": [
+    "overlay"
+  ],
+  "entryPoints": {
+    "overlay": "src/Qamus.qml"
+  }
+}

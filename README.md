@@ -132,6 +132,10 @@ Inflected forms are found too (`qamus ran --fr` gives the entry for "run"), and 
 
 On a terminal, long output goes through `$PAGER` (default `less -FRX`, which exits at once when the text fits one screen). Colour follows `NO_COLOR` and `--color`. Piped output is plain text and is never paged.
 
+## Omarchy overlay
+
+On Omarchy 4.6 there is an optional shell plugin in [`integrations/omarchy/`](integrations/omarchy/): a keyboard-driven dictionary overlay with suggestions and an offline preview. See its README.
+
 ## JSON output
 
 `--json` is a stable contract (schema 2) meant for scripts, launchers such as Walker, and other front-ends. Every result carries `schema` and `query`, and the CLI adds `found`:
