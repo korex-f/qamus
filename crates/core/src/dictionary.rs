@@ -267,7 +267,8 @@ impl Dictionary {
 
     /// Prefix suggestions across the installed packs (see
     /// [`Pack::suggest`]): exact headwords, then lemmas of an inflected form,
-    /// then prefix matches (shortest first). `limit` is clamped to 1..=50.
+    /// then prefix matches, each ranked by popularity (see
+    /// [`Pack::suggest`]). `limit` is clamped to 1..=50.
     /// [`Error::NoPack`] when no pack is installed.
     pub fn suggest(
         &self,
@@ -281,19 +282,15 @@ impl Dictionary {
         for pack in &self.packs {
             all.extend(pack.suggest(prefix, lang, limit)?);
         }
-        let rank = |s: &Suggestion| match s.matched {
-            SuggestMatch::Exact => 0,
-            SuggestMatch::Inflection => 1,
-            SuggestMatch::Prefix => 2,
-        };
-        all.sort_by_cached_key(|s| {
-            let len = if s.matched == SuggestMatch::Prefix {
-                s.word.chars().count()
-            } else {
-                0
-            };
-            (rank(s), len, s.word.clone())
-        });
+        // One pack keeps its own popularity order; several are merged by
+        // tier (stable, so each pack's order survives within a tier).
+        if self.packs.len() > 1 {
+            all.sort_by_key(|s| match s.matched {
+                SuggestMatch::Exact => 0,
+                SuggestMatch::Inflection => 1,
+                SuggestMatch::Prefix => 2,
+            });
+        }
         let mut out: Vec<Suggestion> = Vec::new();
         for s in all {
             if !out.iter().any(|o| o.word == s.word && o.lang == s.lang) {

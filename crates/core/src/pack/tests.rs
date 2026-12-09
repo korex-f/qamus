@@ -343,8 +343,19 @@ fn suggest_pack() -> Pack {
     conn.execute_batch(
         "INSERT INTO headwords (id, lang, word, word_norm) VALUES
            (10,'fr','élève','eleve'),(11,'en','Runner','runner'),
-           (12,'en','running','running'),(13,'fr','courage','courage');
-         INSERT INTO form_index VALUES ('run',4,'x');",
+           (12,'en','running','running'),(13,'fr','courage','courage'),
+           (14,'en','runt','runt'),(15,'en','rung','rung'),
+           (16,'en','Whou','whou'),(17,'en','house','house'),(18,'en','hour','hour');
+         INSERT INTO form_index VALUES ('run',4,'x'),('hou',16,'x'),('hou',18,'x');
+         INSERT INTO pos_sections (id, headword_id, ord, pos, pos_label) VALUES
+           (90,12,0,'noun','noun'),(91,15,0,'noun','noun'),(92,17,0,'noun','noun'),
+           (93,18,0,'noun','noun');
+         INSERT INTO examples (id, section_id, ord, text, text_lang, source, matched) VALUES
+           (90,90,0,'a','en','tatoeba','headword'),
+           (91,91,0,'b','en','tatoeba','headword'),(92,91,1,'c','en','tatoeba','headword'),
+           (93,92,0,'d','en','tatoeba','headword'),(94,92,1,'e','en','tatoeba','headword'),
+           (95,92,2,'f','en','tatoeba','headword'),
+           (96,93,0,'g','en','tatoeba','headword');",
     )
     .unwrap();
     Pack::from_connection(conn).unwrap()
@@ -357,7 +368,7 @@ fn words(v: &[Suggestion]) -> Vec<(&str, &str, SuggestMatch)> {
 }
 
 #[test]
-fn suggest_orders_exact_inflection_then_prefix_by_length() {
+fn suggest_orders_exact_inflection_then_prefix_by_popularity() {
     let p = suggest_pack();
     let s = p.suggest("run", None, 10).unwrap();
     assert_eq!(
@@ -365,12 +376,34 @@ fn suggest_orders_exact_inflection_then_prefix_by_length() {
         vec![
             ("run", "en", SuggestMatch::Exact),
             ("course", "en", SuggestMatch::Inflection),
-            ("Runner", "en", SuggestMatch::Prefix),
+            // 2 examples, 1 example, none (shortest first), then the capitalised.
+            ("rung", "en", SuggestMatch::Prefix),
             ("running", "en", SuggestMatch::Prefix),
+            ("runt", "en", SuggestMatch::Prefix),
+            ("Runner", "en", SuggestMatch::Prefix),
         ]
     );
     let s = p.suggest("ran", None, 10).unwrap();
     assert_eq!(words(&s), vec![("run", "en", SuggestMatch::Inflection)]);
+}
+
+#[test]
+fn suggest_demotes_capitalised_inflection_hits_unless_the_query_is_capitalised() {
+    let p = suggest_pack();
+    // "hou" is a form of Whou (capitalised) and hour: the lowercase lemma stays in the
+    // inflection tier, the capitalised one goes after the prefix matches.
+    let s = p.suggest("hou", None, 10).unwrap();
+    assert_eq!(
+        words(&s),
+        vec![
+            ("hour", "en", SuggestMatch::Inflection),
+            ("house", "en", SuggestMatch::Prefix),
+            ("Whou", "en", SuggestMatch::Inflection),
+        ]
+    );
+    let s = p.suggest("Hou", None, 10).unwrap();
+    assert_eq!(s[0].word, "hour");
+    assert_eq!(s[1].word, "Whou");
 }
 
 #[test]
@@ -406,9 +439,9 @@ fn suggest_prefix_query_uses_the_index() {
     let p = suggest_pack();
     let plan: Vec<String> = p
         .conn
-        .prepare("EXPLAIN QUERY PLAN SELECT word, lang FROM headwords WHERE word_norm > ?1 AND word_norm < ?2 AND (?3 IS NULL OR lang = ?3) ORDER BY length(word), word LIMIT ?4")
+        .prepare("EXPLAIN QUERY PLAN SELECT id, word, lang FROM headwords WHERE word_norm > ?1 AND word_norm < ?2 AND (?3 IS NULL OR lang = ?3) ORDER BY length(word), word LIMIT 800")
         .unwrap()
-        .query_map(rusqlite::params!["a", "b", None::<String>, 5], |r| {
+        .query_map(rusqlite::params!["a", "b", None::<String>], |r| {
             r.get::<_, String>(3)
         })
         .unwrap()
