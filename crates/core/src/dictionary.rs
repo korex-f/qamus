@@ -268,7 +268,7 @@ impl Dictionary {
     /// Prefix suggestions across the installed packs (see
     /// [`Pack::suggest`]): exact headwords, then lemmas of an inflected form,
     /// then prefix matches, each ranked by popularity (see
-    /// [`Pack::suggest`]). `limit` is clamped to 1..=50.
+    /// [`Pack::suggest`]); when all are empty, [`Dictionary::fuzzy`] results. `limit` is clamped to 1..=50.
     /// [`Error::NoPack`] when no pack is installed.
     pub fn suggest(
         &self,
@@ -289,6 +289,7 @@ impl Dictionary {
                 SuggestMatch::Exact => 0,
                 SuggestMatch::Inflection => 1,
                 SuggestMatch::Prefix => 2,
+                SuggestMatch::Fuzzy => 3,
             });
         }
         let mut out: Vec<Suggestion> = Vec::new();
@@ -298,7 +299,36 @@ impl Dictionary {
             }
         }
         out.truncate(limit);
+        // Nothing completes the prefix: offer close spellings instead.
+        if out.is_empty() {
+            return self.fuzzy(prefix, lang, limit);
+        }
         Ok(out)
+    }
+
+    /// Closest spellings to `query` across the installed packs (see
+    /// [`Pack::fuzzy`]), nearest first. Keys shorter than 3 characters give
+    /// none. `limit` is clamped to 1..=50. [`Error::NoPack`] when no pack is
+    /// installed.
+    pub fn fuzzy(
+        &self,
+        query: &str,
+        lang: Option<&LangCode>,
+        limit: usize,
+    ) -> Result<Vec<Suggestion>, Error> {
+        self.require_packs()?;
+        let limit = limit.clamp(1, MAX_SUGGEST);
+        let mut all: Vec<Suggestion> = Vec::new();
+        for pack in &self.packs {
+            for s in pack.fuzzy(query, lang, limit)? {
+                if !all.iter().any(|o| o.word == s.word && o.lang == s.lang) {
+                    all.push(s);
+                }
+            }
+        }
+        // Several packs keep each pack's order, one after the other.
+        all.truncate(limit);
+        Ok(all)
     }
 
     fn require_packs(&self) -> Result<(), Error> {
@@ -798,5 +828,19 @@ mod tests {
         assert!(s.iter().all(|x| x.matched == SuggestMatch::Prefix));
         assert_eq!(d.suggest("run", None, 1).unwrap()[0].word, "run");
         assert!(d.suggest("", None, 5).unwrap().is_empty());
+    }
+
+    #[test]
+    fn suggest_falls_back_to_fuzzy_only_when_empty() {
+        let d = pack_dict();
+        let s = d.suggest("courri", None, 5).unwrap();
+        assert_eq!(s[0].word, "courir");
+        assert!(s.iter().all(|x| x.matched == SuggestMatch::Fuzzy));
+        assert!(d.suggest("zzzzzz", None, 5).unwrap().is_empty());
+        assert!(matches!(
+            dict(Mock::default()).fuzzy("courri", None, 5),
+            Err(Error::NoPack)
+        ));
+        assert_eq!(d.fuzzy("courri", None, 1).unwrap().len(), 1);
     }
 }

@@ -257,6 +257,9 @@ pub enum SuggestMatch {
     Inflection,
     /// The headword starts with the prefix.
     Prefix,
+    /// A close spelling of the prefix (Damerau-Levenshtein, "huose" gives
+    /// house); only when nothing else matched.
+    Fuzzy,
 }
 
 /// One completion candidate from [`crate::Dictionary::suggest`].

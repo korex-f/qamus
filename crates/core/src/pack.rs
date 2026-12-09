@@ -15,7 +15,7 @@ use crate::Error;
 use crate::entry::*;
 use crate::labels::{self, View};
 use crate::model::{JSON_SCHEMA_VERSION, LangCode, MatchKind};
-use crate::normalize::{clean_query, search_key};
+use crate::normalize::{bounded_distance, clean_query, search_key};
 use crate::paths;
 
 #[cfg(test)]
@@ -43,6 +43,10 @@ const POP: &str = "((SELECT count(*) FROM examples e WHERE e.section_id IN \
     (SELECT count(*) FROM translations t WHERE t.section_id IN \
     (SELECT id FROM pos_sections WHERE headword_id = h.id)))";
 
+/// Fuzzy matches kept (nearest, lowercase first) before the popularity query.
+const FUZZY_CANDIDATES: usize = 300;
+/// Fuzzy keys shorter than this (in chars) give nothing.
+const FUZZY_MIN_KEY: usize = 3;
 /// Most suggestions one call may return.
 pub const MAX_SUGGEST: usize = 50;
 
@@ -349,6 +353,117 @@ impl Pack {
                         lang: l,
                         matched,
                     });
+                }
+            }
+        }
+        Ok(out)
+    }
+
+    /// Closest spellings to `query` ("did you mean"): headwords whose
+    /// `word_norm` is within Damerau-Levenshtein (optimal string alignment,
+    /// on chars) distance 1 of the [`search_key`] for keys of 3 to 4 chars,
+    /// 2 for 5 or more. Distance 0 is excluded (a hit is a lookup, not a
+    /// suggestion). Keys under 3 chars give none. Ranked by distance, then
+    /// (capitalised headwords last, unless the query starts with a capital)
+    /// popularity as in [`Pack::suggest`], then length, then word. At most
+    /// `limit` (clamped to 1..=50), deduplicated by (word, lang).
+    ///
+    /// Works on schema v1: one scan of the `headwords_norm` index restricted
+    /// by `length(word_norm)` (about a third of the rows), the bounded
+    /// distance in Rust, then popularity for the best
+    /// [`FUZZY_CANDIDATES`] only.
+    pub fn fuzzy(
+        &self,
+        query: &str,
+        lang: Option<&LangCode>,
+        limit: usize,
+    ) -> Result<Vec<Suggestion>, Error> {
+        let key = search_key(query);
+        let key_chars: Vec<char> = key.chars().collect();
+        if key_chars.len() < FUZZY_MIN_KEY {
+            return Ok(Vec::new());
+        }
+        let limit = limit.clamp(1, MAX_SUGGEST);
+        let max = if key_chars.len() <= 4 { 1 } else { 2 };
+        let (lo, hi) = (
+            key_chars.len().saturating_sub(max) as i64,
+            (key_chars.len() + max) as i64,
+        );
+        let lang = lang.map(LangCode::as_str);
+        let mut stmt = self.conn.prepare_cached(
+            "SELECT id, word_norm FROM headwords \
+             WHERE length(word_norm) BETWEEN ?1 AND ?2 AND (?3 IS NULL OR lang = ?3)",
+        )?;
+        let mut rows = stmt.query(params![lo, hi, lang])?;
+        let mut buf: Vec<char> = Vec::new();
+        let mut found: Vec<(usize, i64)> = Vec::new(); // (distance, id)
+        while let Some(r) = rows.next()? {
+            let norm: String = r.get(1)?;
+            buf.clear();
+            buf.extend(norm.chars());
+            if let Some(d) = bounded_distance(&key_chars, &buf, max)
+                && d > 0
+            {
+                found.push((d, r.get(0)?));
+            }
+        }
+        drop(rows);
+        if found.is_empty() {
+            return Ok(Vec::new());
+        }
+        found.sort_unstable();
+        found.truncate(FUZZY_CANDIDATES);
+        let dist: HashMap<i64, usize> = found.iter().map(|&(d, id)| (id, d)).collect();
+        let ids = found
+            .iter()
+            .map(|(_, id)| id.to_string())
+            .collect::<Vec<_>>()
+            .join(",");
+        let demote = !query.trim().starts_with(char::is_uppercase);
+        let mut rows = self
+            .conn
+            .prepare(&format!(
+                "SELECT h.id, h.word, h.lang, {CAP}, {POP} FROM headwords h WHERE h.id IN ({ids})"
+            ))?
+            .query_map([], |r| {
+                Ok((
+                    r.get::<_, i64>(0)?,
+                    r.get::<_, String>(1)?,
+                    r.get::<_, String>(2)?,
+                    r.get::<_, bool>(3)?,
+                    r.get::<_, i64>(4)?,
+                ))
+            })?
+            .collect::<Result<Vec<_>, _>>()?;
+        rows.sort_by(|a, b| {
+            (
+                dist[&a.0],
+                a.3 && demote,
+                -a.4,
+                a.1.chars().count(),
+                &a.1,
+                &a.2,
+            )
+                .cmp(&(
+                    dist[&b.0],
+                    b.3 && demote,
+                    -b.4,
+                    b.1.chars().count(),
+                    &b.1,
+                    &b.2,
+                ))
+        });
+        let mut out: Vec<Suggestion> = Vec::new();
+        for (_, word, l, _, _) in rows {
+            let l = parse_lang(&l)?;
+            if !out.iter().any(|s| s.word == word && s.lang == l) {
+                out.push(Suggestion {
+                    word,
+                    lang: l,
+                    matched: SuggestMatch::Fuzzy,
+                });
+                if out.len() == limit {
+                    break;
                 }
             }
         }

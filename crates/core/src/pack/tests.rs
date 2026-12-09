@@ -345,7 +345,9 @@ fn suggest_pack() -> Pack {
            (10,'fr','élève','eleve'),(11,'en','Runner','runner'),
            (12,'en','running','running'),(13,'fr','courage','courage'),
            (14,'en','runt','runt'),(15,'en','rung','rung'),
-           (16,'en','Whou','whou'),(17,'en','house','house'),(18,'en','hour','hour');
+           (16,'en','Whou','whou'),(17,'en','house','house'),(18,'en','hour','hour'),
+           (19,'fr','maison','maison'),(20,'en','Mouse','mouse'),(21,'en','houses','houses'),
+           (22,'en','horse','horse');
          INSERT INTO form_index VALUES ('run',4,'x'),('hou',16,'x'),('hou',18,'x');
          INSERT INTO pos_sections (id, headword_id, ord, pos, pos_label) VALUES
            (90,12,0,'noun','noun'),(91,15,0,'noun','noun'),(92,17,0,'noun','noun'),
@@ -398,6 +400,7 @@ fn suggest_demotes_capitalised_inflection_hits_unless_the_query_is_capitalised()
         vec![
             ("hour", "en", SuggestMatch::Inflection),
             ("house", "en", SuggestMatch::Prefix),
+            ("houses", "en", SuggestMatch::Prefix),
             ("Whou", "en", SuggestMatch::Inflection),
         ]
     );
@@ -448,4 +451,81 @@ fn suggest_prefix_query_uses_the_index() {
         .map(Result::unwrap)
         .collect();
     assert!(plan.join(";").contains("headwords_norm"), "{plan:?}");
+}
+
+fn fuzzy_words(p: &Pack, q: &str, lang: Option<&str>, limit: usize) -> Vec<String> {
+    let l = lang.map(|l| l.parse().unwrap());
+    let v = p.fuzzy(q, l.as_ref(), limit).unwrap();
+    assert!(v.iter().all(|s| s.matched == SuggestMatch::Fuzzy));
+    v.into_iter().map(|s| s.word).collect()
+}
+
+#[test]
+fn fuzzy_respects_the_distance_bounds() {
+    let p = suggest_pack();
+    // 4 chars: distance 1 only (insertion, substitution); "horse" is 2 away.
+    assert_eq!(fuzzy_words(&p, "hous", None, 10), ["house", "hour"]);
+    // 5+ chars: distance 2, nearest first, then popularity, capitals last.
+    assert_eq!(
+        fuzzy_words(&p, "huose", None, 4),
+        ["house", "horse", "houses", "Mouse"]
+    );
+    // Transposition counts as one edit; typing a capital lifts the demotion.
+    assert_eq!(fuzzy_words(&p, "huose", None, 1), ["house"]);
+    assert_eq!(fuzzy_words(&p, "Muose", None, 1), ["Mouse"]);
+    assert_eq!(fuzzy_words(&p, "maisn", None, 5), ["maison"]);
+    assert_eq!(
+        fuzzy_words(&p, "maisn", Some("en"), 5),
+        Vec::<String>::new()
+    );
+}
+
+#[test]
+fn fuzzy_ignores_case_and_diacritics_and_skips_hits_and_short_keys() {
+    let p = suggest_pack();
+    assert_eq!(fuzzy_words(&p, "HÓUS", None, 5), ["house", "hour"]);
+    // An existing headword is a lookup, not a suggestion.
+    assert!(!fuzzy_words(&p, "house", None, 10).contains(&"house".to_string()));
+    assert!(fuzzy_words(&p, "mäison", None, 5).is_empty());
+    // Under 3 chars: nothing, whatever is near.
+    assert!(fuzzy_words(&p, "ru", None, 5).is_empty());
+    assert!(fuzzy_words(&p, " h ", None, 5).is_empty());
+    assert!(fuzzy_words(&p, "xqzv", None, 5).is_empty());
+}
+
+#[test]
+fn fuzzy_limit_is_clamped() {
+    let p = suggest_pack();
+    assert_eq!(p.fuzzy("huose", None, 0).unwrap().len(), 1);
+    assert_eq!(p.fuzzy("huose", None, 1000).unwrap().len(), 4);
+}
+
+/// Manual timing against the installed pack:
+/// `cargo test -p qamus-core --release fuzzy_bench -- --ignored --nocapture`.
+#[test]
+#[ignore]
+fn fuzzy_bench() {
+    let path = paths::data_dir().unwrap().join("packs/en-fr.sqlite");
+    let p = Pack::open(&path).unwrap();
+    for round in 0..2 {
+        println!("round {round}");
+        for q in [
+            "hous",
+            "maisn",
+            "huose",
+            "xqzv",
+            "recieve",
+            "internationl",
+            "cou",
+            "abcdefgh",
+        ] {
+            let t = std::time::Instant::now();
+            let v = p.fuzzy(q, None, 5).unwrap();
+            println!(
+                "{q:14} {:>6.1} ms  {:?}",
+                t.elapsed().as_secs_f64() * 1000.0,
+                v.iter().map(|s| s.word.as_str()).collect::<Vec<_>>()
+            );
+        }
+    }
 }
