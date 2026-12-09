@@ -89,11 +89,11 @@ jobs:
             deb_arch: arm64
             rpm_arch: aarch64
           - target: aarch64-apple-darwin
-            os: macos-14
+            os: macos-latest
             linux: false
           # Cross-compiled from the arm runner with Xcode's clang.
           - target: x86_64-apple-darwin
-            os: macos-14
+            os: macos-latest
             linux: false
     env:
       VERSION: ${{ needs.meta.outputs.version }}

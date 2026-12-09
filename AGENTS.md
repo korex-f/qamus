@@ -278,7 +278,7 @@ Command: `qamus-pack build --en <file> --fr <file> --out <pack.sqlite> [--name e
 `.github/workflows/release.yml` runs on a `v*` tag push (and on `workflow_dispatch`, which builds everything but skips publishing and keeps the files as workflow artifacts: the dry run before tagging).
 
 - Jobs: `meta` (workspace version; on a tag it must equal the tag without `v`, else the run fails), `assets` (completions and man page from one native build, since they do not depend on the target), `build` (matrix, `-p qamus` only), `publish` (tag only, `contents: write`).
-- Targets: `x86_64-unknown-linux-musl` (ubuntu-latest), `aarch64-unknown-linux-musl` (native `ubuntu-24.04-arm`), `aarch64-apple-darwin` and `x86_64-apple-darwin` (cross-compiled on macos-14). The Linux jobs install `musl-tools` and set `CC_<target>=musl-gcc` and the linker so `aws-lc-sys` and bundled SQLite build against musl.
+- Targets: `x86_64-unknown-linux-musl` (ubuntu-latest), `aarch64-unknown-linux-musl` (native `ubuntu-24.04-arm`), `aarch64-apple-darwin` and `x86_64-apple-darwin` (cross-compiled on macos-latest, Apple Silicon). The Linux jobs install `musl-tools` and set `CC_<target>=musl-gcc` and the linker so `aws-lc-sys` and bundled SQLite build against musl.
 - Artifacts: `qamus-<version>-<target>.tar.gz` (binary, README, licences, `completions/`, `man/`), `qamus_<version>_<amd64|arm64>.deb` (cargo-deb), `qamus-<version>-1.<x86_64|aarch64>.rpm` (cargo-generate-rpm), `SHA256SUMS`. The deb/rpm file lists are `[package.metadata.deb]` and `[package.metadata.generate-rpm]` in `crates/cli/Cargo.toml`; they read the generated files from `target/assets/`.
 - Publishing: `gh release create` with `--generate-notes --verify-tag`, or `gh release upload --clobber` when the release exists.
 
