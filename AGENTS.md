@@ -13,6 +13,8 @@ crates/cli    qamus (bin)       argument parsing and rendering only (OH layout, 
 crates/pack   qamus-pack (bin)  streaming Kaikki + Tatoeba importer that builds the en-fr pack
                                 (Kaikki: step 3; Tatoeba: step 4). NOT shipped to users.
 packaging/aur/<pkg>/            PKGBUILDs (qamus now; -bin, -gtk, -omarchy later)
+integrations/omarchy/            Omarchy shell plugin (QML overlay; manifest.json at its root, mirrored to its own repo).
+                                Runs `qamus suggest` and `qamus <word> --offline --json`; no lookup logic of its own.
 ```
 
 **Rule: no lookup or assembly logic in front-ends.** Core returns a fully structured `BilingualEntry`, `DefinitionEntry` or `Overview`, and front-ends only render it. Normalization, fallback order, caching, language detection, sense grouping and example matching all live in core (or in the importer, at build time). If a front-end needs something, add it to core.
