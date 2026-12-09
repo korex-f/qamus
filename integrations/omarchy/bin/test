@@ -32,13 +32,15 @@ jq empty "$root"/i18n/*.json "$repo/manifest.json"
 echo "ok - i18n catalogs"
 
 # Untrusted text must be plain: every Text item sets textFormat.
-texts=$(grep -cE '(^|: )[[:space:]]*Text \{' "$root/src/Qamus.qml")
-plain=$(grep -c 'textFormat: Text.PlainText' "$root/src/Qamus.qml")
-if [[ $texts -ne $plain ]]; then
-  echo "$texts Text items but $plain set Text.PlainText" >&2
-  exit 1
-fi
-echo "ok - every Text is PlainText ($texts)"
+for qml in "$root"/src/*.qml; do
+  texts=$(grep -cE '(^|: )[[:space:]]*Text \{' "$qml")
+  plain=$(grep -c 'textFormat: Text.PlainText' "$qml")
+  if [[ $texts -ne $plain ]]; then
+    echo "$(basename "$qml"): $texts Text items but $plain set Text.PlainText" >&2
+    exit 1
+  fi
+  echo "ok - every Text is PlainText in $(basename "$qml") ($texts)"
+done
 
 bash -n "$root/bin/test" "$root/bin/qamus-lookup-selection"
 if command -v shellcheck >/dev/null; then

@@ -73,6 +73,15 @@ Item {
 
   Translations { id: strings; directory: Qt.resolvedUrl("../i18n") }
 
+  // Copy a word anywhere, get a small card under the pointer (see CopyPopup.qml).
+  CopyPopup {
+    id: copyPopup
+    shell: root.shell
+    bin: root.bin
+    pluginId: root.pluginId
+    suspended: root.opened
+  }
+
   property var suggestTracker: Logic.createTracker()
   property var previewTracker: Logic.createTracker()
   property var suggestProc: null
@@ -80,6 +89,11 @@ Item {
 
   function open(payloadJson) {
     var payload = Logic.parsePayload(payloadJson)
+    // {"popup": ...} only switches the copy lookup; the overlay stays closed.
+    if (payload.popup) {
+      copyPopup.command(payload.popup)
+      return
+    }
     root.opened = true
     root.toast = ""
     root.checkBinary()

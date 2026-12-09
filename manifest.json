@@ -5,7 +5,8 @@
   "version": "0.1.0",
   "author": "korex-f",
   "license": "MIT OR Apache-2.0",
-  "description": "English and French dictionary overlay: type, preview, open the full entry or copy a translation",
+  "description": "English and French dictionary overlay: type, preview, open the full entry or copy a translation; copy a word anywhere for a card under the pointer",
+  "keepLoaded": true,
   "kinds": [
     "overlay"
   ],

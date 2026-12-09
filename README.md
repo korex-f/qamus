@@ -140,7 +140,7 @@ On Omarchy 4.6 there is an optional shell plugin in [`integrations/omarchy/`](in
 omarchy plugin add https://github.com/korex-f/qamus --enable
 ```
 
-See [its README](integrations/omarchy/README.md) for the keybindings.
+It can also pop up a small card under the mouse pointer when you copy a word in any app (offline, on by default, with an off switch). See [its README](integrations/omarchy/README.md) for the keybindings and the privacy rules.
 
 ## JSON output
 

@@ -16,5 +16,7 @@
   "footer.copy": "Ctrl+C: copy translation",
   "footer.close": "Esc: close",
   "lang.en": "EN",
-  "lang.fr": "FR"
+  "lang.fr": "FR",
+  "copyLookup.on": "Copy lookup on",
+  "copyLookup.off": "Copy lookup off"
 }

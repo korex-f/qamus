@@ -16,5 +16,7 @@
   "footer.copy": "Ctrl+C : copier la traduction",
   "footer.close": "Échap : fermer",
   "lang.en": "EN",
-  "lang.fr": "FR"
+  "lang.fr": "FR",
+  "copyLookup.on": "Recherche à la copie activée",
+  "copyLookup.off": "Recherche à la copie désactivée"
 }

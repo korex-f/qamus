@@ -16,6 +16,9 @@ packaging/aur/<pkg>/            PKGBUILDs (qamus now; -bin, -gtk, -omarchy later
 integrations/omarchy/            Omarchy shell plugin (QML overlay); its manifest.json is at the repo root, since
                                 `omarchy plugin add https://github.com/korex-f/qamus` clones the whole repo.
                                 Runs `qamus suggest` and `qamus <word> --offline --json`; no lookup logic of its own.
+                                Also a copy lookup: `CopyPopup.qml` watches the clipboard (one `wl-paste --watch`,
+                                `keepLoaded`), filters the text in `Logic.js` (privacy rules in its README) and shows a
+                                focus-less card under the pointer. Setting: `copyLookup` in the plugin's shell.json entry (default on).
 ```
 
 **Rule: no lookup or assembly logic in front-ends.** Core returns a fully structured `BilingualEntry`, `DefinitionEntry` or `Overview`, and front-ends only render it. Normalization, fallback order, caching, language detection, sense grouping and example matching all live in core (or in the importer, at build time). If a front-end needs something, add it to core.
