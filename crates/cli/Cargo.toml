@@ -30,3 +30,38 @@ terminal_size.workspace = true
 
 [lints]
 workspace = true
+
+# Release packaging (see .github/workflows/release.yml). The workflow writes the
+# generated completions and man page to target/assets/ (from `qamus completions`
+# and `qamus manpage`) before running cargo-deb / cargo-generate-rpm. Paths are
+# relative to the package dir (crates/cli) for cargo-deb. The binary is a static musl build, so there
+# are no runtime dependencies.
+[package.metadata.deb]
+name = "qamus"
+section = "text"
+priority = "optional"
+depends = ""
+extended-description = "Oxford-Hachette-style entries (EN to FR and FR to EN) from an offline data pack built from Wiktionary (Kaikki) and Tatoeba, with a Wiktionary online fallback for definitions. Install the data with `qamus data install en-fr`."
+assets = [
+    ["target/release/qamus", "usr/bin/qamus", "755"],
+    ["../../target/assets/qamus.bash", "usr/share/bash-completion/completions/qamus", "644"],
+    ["../../target/assets/_qamus", "usr/share/zsh/vendor-completions/_qamus", "644"],
+    ["../../target/assets/qamus.fish", "usr/share/fish/vendor_completions.d/qamus.fish", "644"],
+    ["../../target/assets/qamus.1", "usr/share/man/man1/qamus.1", "644"],
+    ["../../README.md", "usr/share/doc/qamus/README.md", "644"],
+    ["../../LICENSE-MIT", "usr/share/doc/qamus/LICENSE-MIT", "644"],
+    ["../../LICENSE-APACHE", "usr/share/doc/qamus/LICENSE-APACHE", "644"],
+]
+
+[package.metadata.generate-rpm]
+name = "qamus"
+assets = [
+    { source = "target/release/qamus", dest = "/usr/bin/qamus", mode = "755" },
+    { source = "target/assets/qamus.bash", dest = "/usr/share/bash-completion/completions/qamus", mode = "644" },
+    { source = "target/assets/_qamus", dest = "/usr/share/zsh/site-functions/_qamus", mode = "644" },
+    { source = "target/assets/qamus.fish", dest = "/usr/share/fish/vendor_completions.d/qamus.fish", mode = "644" },
+    { source = "target/assets/qamus.1", dest = "/usr/share/man/man1/qamus.1", mode = "644" },
+    { source = "README.md", dest = "/usr/share/doc/qamus/README.md", mode = "644", doc = true },
+    { source = "LICENSE-MIT", dest = "/usr/share/licenses/qamus/LICENSE-MIT", mode = "644", doc = true },
+    { source = "LICENSE-APACHE", dest = "/usr/share/licenses/qamus/LICENSE-APACHE", mode = "644", doc = true },
+]
