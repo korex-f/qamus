@@ -15,15 +15,17 @@ Scope: an English↔French contextual bilingual dictionary (Oxford-Hachette styl
 - [x] 6. Real build: download the dumps (about 600 MB), build and measure the en-fr pack, add a manual-dispatch `build-pack.yml` that uploads the Release asset.
 - [x] 7. README: install, attribution, sizes.
 
+## Done in v0.1.2
+- Terminal output like `bat`: a framed layout with a gutter, wrapped to the terminal width, using the 16-colour palette (`--style full|plain|auto`, `QAMUS_STYLE`).
+- Shell completions (bash, zsh, fish) and a man page, installed by the PKGBUILD.
+
 ## Next (in order)
-1. **Terminal output like `bat`**: a framed header (headword, IPA, direction), a gutter with section letters and sense numbers, wrapping to the terminal width with hanging indents, and the overview cards in the same frame. `--style full|plain`; piped output stays plain. Uses the terminal's 16-colour palette, so terminal themes (Omarchy themes included) apply.
-2. **Shell completions and a man page** (`clap_complete`, `clap_mangen`), installed by the PKGBUILD.
-3. **Publish `qamus` to the AUR** once account registration reopens (v0.1.1 PKGBUILD and .SRCINFO are ready).
-4. **Omarchy / Hyprland / Walker integration** (`qamus-omarchy`): a Walker (Elephant) provider and a "look up selected text" keybind, both consuming `--json` v2.
-5. **`qamus-bin` on the AUR**, built from GitHub Releases by CI (x86_64 and aarch64), so installing takes seconds instead of a source build.
-6. **TUI** (ratatui): `qamus tui` (or bare `qamus`), with search, results and history panes. History and favourites tables are shared later with the GTK app. Prefix search and autocomplete (FTS5).
-7. **GTK4 app** (`qamus-gtk`, `crates/gtk`, gtk4-rs / relm4) reading the same pack. Native bidi. AUR package, desktop file, icon and AppStream metadata.
-8. **Flathub** for the GTK app.
+1. **Publish `qamus` to the AUR** once account registration reopens (v0.1.2 PKGBUILD and .SRCINFO are ready).
+2. **Omarchy / Hyprland / Walker integration** (`qamus-omarchy`): a Walker (Elephant) provider and a "look up selected text" keybind, both consuming `--json` v2.
+3. **`qamus-bin` on the AUR**, built from GitHub Releases by CI (x86_64 and aarch64), so installing takes seconds instead of a source build.
+4. **TUI** (ratatui): `qamus tui` (or bare `qamus`), with search, results and history panes. History and favourites tables are shared later with the GTK app. Prefix search and autocomplete (FTS5).
+5. **GTK4 app** (`qamus-gtk`, `crates/gtk`, gtk4-rs / relm4) reading the same pack. Native bidi. AUR package, desktop file, icon and AppStream metadata.
+6. **Flathub** for the GTK app.
 
 ## Future languages
 Adding a language means building a pack and adding a `languages` row, with no code rewrite.
