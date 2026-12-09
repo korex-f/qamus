@@ -23,7 +23,7 @@ A query that starts with `-` is not looked up (qamus would read it as an option)
 
 ## Requirements
 
-- qamus with `qamus suggest` and `--offline` (later than 0.1.2), on the shell's `PATH`.
+- qamus 0.1.4 or newer (it has `qamus suggest` and `--offline`), on the shell's `PATH`.
 - The offline pack: `qamus data install en-fr`.
 - `wl-clipboard` (`wl-copy`, and `wl-paste` for the selection key).
 - `jq` for the selection key.
