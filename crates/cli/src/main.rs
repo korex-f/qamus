@@ -620,8 +620,10 @@ fn say(
         return show::<Shown>(None, &ctx, output, |s| s.render(r), r);
     };
     let player = play::require_player()?;
+    // The credit line appears only once the recording is there to play.
+    let file = play::fetch(&audio, player, offline)?;
     writeln!(anstream::stderr(), "{}", play::credit_line(&word, &audio))?;
-    play::play(&audio, player, offline)?;
+    play::run_player(player, &file)?;
     Ok(FOUND)
 }
 

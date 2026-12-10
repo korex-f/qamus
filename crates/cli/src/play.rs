@@ -114,6 +114,17 @@ pub fn play(audio: &Audio, player: &Player, offline: bool) -> anyhow::Result<()>
     )
 }
 
+/// Download `audio` in `player`'s format into the cache (cache only when
+/// `offline`) and return the file.
+pub fn fetch(audio: &Audio, player: &Player, offline: bool) -> anyhow::Result<PathBuf> {
+    Ok(qamus_core::audio::fetch(
+        audio,
+        player.format,
+        false,
+        offline,
+    )?)
+}
+
 /// `♪ dictionary (BrE) — En-uk-dictionary.ogg, Wikimedia Commons (url)`
 pub fn credit_line(headword: &str, audio: &Audio) -> String {
     let accents = if audio.accents.is_empty() {
