@@ -27,6 +27,16 @@ anstyle.workspace = true
 anyhow.workspace = true
 unicode-width.workspace = true
 terminal_size.workspace = true
+ratatui = { workspace = true, optional = true }
+
+[features]
+default = ["tui"]
+# `qamus tui` and bare `qamus` on a terminal. Off: a plain CLI without ratatui.
+tui = ["dep:ratatui"]
+
+[dev-dependencies]
+qamus-core = { workspace = true, features = ["test-util"] }
+tempfile = "3.27.0"
 
 [lints]
 workspace = true

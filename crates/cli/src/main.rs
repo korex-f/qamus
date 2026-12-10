@@ -5,6 +5,8 @@ mod out;
 mod progress;
 mod render;
 mod shellgen;
+#[cfg(feature = "tui")]
+mod tui;
 mod wrap;
 
 use std::ffi::OsString;
@@ -30,6 +32,7 @@ Examples:
   qamus course -l fr            only the French headword
   qamus run --json              stable JSON for scripts (schema 2)
   qamus run --offline           packs only, never the network
+  qamus tui                     full-screen search (also bare `qamus` on a terminal)
   qamus suggest hou             prefix completions (word<TAB>lang)
   echo run | qamus --stdin      word from stdin (nothing in argv)
   qamus data install en-fr      download the offline data pack
@@ -152,6 +155,10 @@ enum Command {
     },
     /// Prefix completions from the installed packs (fast, offline).
     Suggest(SuggestArgs),
+    /// Full-screen dictionary: live suggestions, entries and history
+    /// (offline packs only). Also what bare `qamus` opens on a terminal.
+    #[cfg(feature = "tui")]
+    Tui(TuiArgs),
     /// Print a shell completion script to stdout.
     Completions {
         /// Shell to generate the script for.
@@ -226,6 +233,14 @@ struct SuggestArgs {
     /// Print JSON (schema 2) instead of `word<TAB>lang` lines.
     #[arg(long)]
     json: bool,
+}
+
+#[cfg(feature = "tui")]
+#[derive(Args)]
+struct TuiArgs {
+    /// Do not record (or show) lookups in the history file.
+    #[arg(long)]
+    no_history: bool,
 }
 
 #[derive(Subcommand)]
@@ -406,14 +421,24 @@ fn main() -> ExitCode {
                 output.json = args.json;
                 suggest(args, &output)
             }
+            #[cfg(feature = "tui")]
+            Some(Command::Tui(args)) => run_tui(!args.no_history, color),
             Some(Command::Data { action }) => data(action, &mut output),
             Some(Command::Cache { action }) => cache(action, &output),
             Some(Command::Completions { shell }) => shellgen::completions(shell),
             Some(Command::Manpage) => shellgen::manpage(),
-            None => {
-                let _ = Cli::command().print_help();
-                return ExitCode::from(FAILURE);
-            }
+            None => match bare_action(
+                std::io::stdin().is_terminal(),
+                std::io::stdout().is_terminal(),
+                cfg!(feature = "tui"),
+            ) {
+                #[cfg(feature = "tui")]
+                BareAction::Tui => run_tui(true, color),
+                _ => {
+                    let _ = Cli::command().print_help();
+                    return ExitCode::from(FAILURE);
+                }
+            },
         }
     };
 
@@ -430,6 +455,34 @@ fn main() -> ExitCode {
             ExitCode::from(FAILURE)
         }
     }
+}
+
+/// What bare `qamus` (no arguments) does.
+#[derive(Debug, PartialEq, Eq)]
+enum BareAction {
+    Tui,
+    Help,
+}
+
+/// The TUI opens only when both stdin and stdout are terminals (and the
+/// build has it); otherwise bare `qamus` prints the help, as before.
+fn bare_action(stdin_tty: bool, stdout_tty: bool, tui_built: bool) -> BareAction {
+    if tui_built && stdin_tty && stdout_tty {
+        BareAction::Tui
+    } else {
+        BareAction::Help
+    }
+}
+
+#[cfg(feature = "tui")]
+fn run_tui(history: bool, color: ColorWhen) -> anyhow::Result<u8> {
+    let no_color = std::env::var_os("NO_COLOR").is_some_and(|v| !v.is_empty());
+    let dumb = std::env::var("TERM").is_ok_and(|t| t == "dumb");
+    tui::run(tui::Options {
+        history,
+        color: out::use_color(color, true, no_color, dumb),
+    })?;
+    Ok(FOUND)
 }
 
 fn is_broken_pipe(err: &anyhow::Error) -> bool {

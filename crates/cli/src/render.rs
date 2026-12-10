@@ -16,6 +16,9 @@ use qamus_core::{
 
 mod frame;
 
+#[cfg(feature = "tui")]
+pub(crate) use frame::{Doc, Row};
+
 const BOLD: Style = Style::new().bold();
 const DIM: Style = Style::new().dimmed();
 const DIM_ITALIC: Style = Style::new().dimmed().italic();
@@ -65,13 +68,32 @@ impl Renderer {
         self
     }
 
-    fn name(&self, code: &LangCode) -> String {
+    pub(crate) fn name(&self, code: &LangCode) -> String {
         self.langs
             .iter()
             .find(|l| l.code == *code)
             .map(|l| l.name.clone())
             .or_else(|| lang_name(code).map(str::to_owned))
             .unwrap_or_else(|| code.as_str().to_owned())
+    }
+
+    // ---- row layouts (the TUI draws these itself) --------------------------
+
+    /// The entry as laid-out rows `width` columns wide with a `gutter`-column
+    /// label column; the same content and wrapping as the framed CLI output.
+    #[cfg(feature = "tui")]
+    pub(crate) fn bilingual_doc(&self, e: &BilingualEntry, width: usize, gutter: usize) -> Doc {
+        frame::bilingual(self, e, width, gutter)
+    }
+
+    #[cfg(feature = "tui")]
+    pub(crate) fn definition_doc(&self, e: &DefinitionEntry, width: usize, gutter: usize) -> Doc {
+        frame::definition(self, e, width, gutter)
+    }
+
+    #[cfg(feature = "tui")]
+    pub(crate) fn overview_doc(&self, ov: &Overview, width: usize, gutter: usize) -> Doc {
+        frame::overview(self, ov, width, gutter)
     }
 
     // ---- bilingual entry -------------------------------------------------

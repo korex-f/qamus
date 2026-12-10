@@ -946,3 +946,14 @@ fn stdin_conflicts_with_a_positional_and_lookup_needs_one_source() {
     assert!(Cli::try_parse_from(["qamus", "suggest", "hou", "--stdin"]).is_err());
     assert!(Cli::try_parse_from(["qamus", "lookup"]).is_err());
 }
+
+#[test]
+fn bare_qamus_opens_the_tui_only_on_a_full_terminal() {
+    assert_eq!(bare_action(true, true, true), BareAction::Tui);
+    // Piped output or input keeps today's behaviour: the help text.
+    assert_eq!(bare_action(true, false, true), BareAction::Help);
+    assert_eq!(bare_action(false, true, true), BareAction::Help);
+    assert_eq!(bare_action(false, false, true), BareAction::Help);
+    // A build without the `tui` feature never opens it.
+    assert_eq!(bare_action(true, true, false), BareAction::Help);
+}
