@@ -962,3 +962,79 @@ fn bare_qamus_opens_the_tui_only_on_a_full_terminal() {
     // A build without the `tui` feature never opens it.
     assert_eq!(bare_action(true, true, false), BareAction::Help);
 }
+
+// ---- pronunciation audio ---------------------------------------------------
+
+fn rec() -> Audio {
+    Audio::new(
+        "En-uk-run.ogg".into(),
+        "a/En-uk-run.ogg",
+        "t/En-uk-run.ogg.mp3",
+        vec!["BrE".into()],
+    )
+    .unwrap()
+}
+
+#[test]
+fn say_parses_with_accent_and_conflicts_with_json_def_and_to() {
+    let parse = |a: &[&str]| {
+        let mut v = vec!["qamus".to_owned()];
+        v.extend(run(a));
+        Cli::try_parse_from(v)
+    };
+    let cli = parse(&["run", "--say", "--accent", "AmE", "-l", "en"]).unwrap();
+    let Some(Command::Lookup(a)) = cli.command else {
+        panic!("lookup expected");
+    };
+    assert!(a.say);
+    assert_eq!(a.accent.as_deref(), Some("AmE"));
+    // Usage errors (clap exits 2).
+    assert!(parse(&["run", "--say", "--json"]).is_err());
+    assert!(parse(&["run", "--say", "--def"]).is_err());
+    assert!(parse(&["run", "--say", "--fr"]).is_err());
+    assert!(parse(&["run", "--accent", "AmE"]).is_err(), "needs --say");
+}
+
+#[test]
+fn headers_show_a_dim_note_only_when_there_is_audio() {
+    let mut e = run_entry();
+    let without = plain(Renderer::new(vec![]).bilingual(&e));
+    assert!(!without.contains('♪'));
+    e.audio = vec![rec()];
+    let with = plain(Renderer::new(vec![]).bilingual(&e));
+    assert!(with.lines().next().unwrap().ends_with("♪"), "{with}");
+    // Everything else is unchanged.
+    assert_eq!(with.replacen("  ♪", "", 1), without);
+    // Framed layout too.
+    let framed = plain(framed(60).bilingual(&e));
+    assert!(framed.contains('♪'));
+}
+
+#[test]
+fn overview_card_note_and_say_hint() {
+    let ov = |audio: Vec<Audio>, more: &[&str]| Overview {
+        schema: 2,
+        query: "run".into(),
+        cards: vec![Card::Definition {
+            lang: code("en"),
+            headword: "run".into(),
+            audio,
+            pronunciations: vec![],
+            senses: vec![],
+        }],
+        more: more.iter().map(|s| (*s).to_owned()).collect(),
+        notice: None,
+    };
+    let text = plain(Renderer::new(vec![]).overview(&ov(vec![rec()], &["--def", "--say"])));
+    assert!(text.contains("run  ♪\n"), "{text}");
+    assert!(text.trim_end().ends_with("More: --def  --say"));
+    let text = plain(Renderer::new(vec![]).overview(&ov(vec![], &["--def"])));
+    assert!(!text.contains('♪') && !text.contains("--say"));
+}
+
+#[test]
+fn about_mentions_commons_recordings() {
+    let text = plain(Renderer::new(vec![]).about(&[], None, None));
+    assert!(text.contains("streamed from Wikimedia Commons on"));
+    assert!(text.contains("licence is on its Commons page"));
+}

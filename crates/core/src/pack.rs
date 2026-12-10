@@ -739,8 +739,10 @@ impl Pack {
     ) -> Result<Overview, Error> {
         let mut cards = Vec::new();
         let mut more: Vec<String> = Vec::new();
+        let mut any_audio = false;
         for hit in hits {
             let def = self.definition_for(hit, query)?;
+            any_audio |= !def.audio.is_empty();
             let senses: Vec<CardSense> = def
                 .sections
                 .iter()
@@ -802,6 +804,9 @@ impl Pack {
         }
         if !cards.is_empty() {
             more.push("--def".to_owned());
+            if any_audio {
+                more.push("--say".to_owned());
+            }
         }
         Ok(Overview {
             schema: JSON_SCHEMA_VERSION,

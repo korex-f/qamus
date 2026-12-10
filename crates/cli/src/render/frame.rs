@@ -309,12 +309,16 @@ fn label_pieces(labels: &[String], domains: &[String]) -> Vec<Piece> {
         .collect()
 }
 
-fn head_pieces(headword: &str, prons: &[Pronunciation]) -> Vec<Piece> {
+fn head_pieces(headword: &str, prons: &[Pronunciation], audio: bool) -> Vec<Piece> {
     let mut pcs = vec![piece(headword, BOLD)];
     let ipa = ipa_inner(prons);
     if !ipa.is_empty() {
         pcs.push(plain("  "));
         pcs.push(plain(ipa));
+    }
+    if audio {
+        pcs.push(plain("  "));
+        pcs.push(piece(super::SPEAKER, DIM));
     }
     pcs
 }
@@ -330,7 +334,7 @@ pub(super) fn bilingual(r: &Renderer, e: &BilingualEntry, width: usize, gutter: 
     let mut f = Frame::new(width, gutter);
     f.rule('┬');
     f.header(
-        head_pieces(&e.headword, &e.pronunciations),
+        head_pieces(&e.headword, &e.pronunciations, !e.audio.is_empty()),
         Some(format!(
             "{} → {}",
             r.name(&e.source_lang),
@@ -364,7 +368,7 @@ pub(super) fn definition(r: &Renderer, e: &DefinitionEntry, width: usize, gutter
     let mut f = Frame::new(width, gutter);
     f.rule('┬');
     f.header(
-        head_pieces(&e.headword, &e.pronunciations),
+        head_pieces(&e.headword, &e.pronunciations, !e.audio.is_empty()),
         Some(format!("Definition · {}", r.name(&e.lang))),
         inflection_note(e.match_kind, &e.query, &e.headword),
     );
@@ -412,10 +416,16 @@ pub(super) fn overview(r: &Renderer, ov: &Overview, width: usize, gutter: usize)
                     lang,
                     headword,
                     pronunciations,
+                    audio,
                     ..
-                } => (head_pieces(headword, pronunciations), lang),
-                Card::Synonyms { lang, .. } => (head_pieces(&ov.query, &[]), lang),
-                Card::Translation { source_lang, .. } => (head_pieces(&ov.query, &[]), source_lang),
+                } => (
+                    head_pieces(headword, pronunciations, !audio.is_empty()),
+                    lang,
+                ),
+                Card::Synonyms { lang, .. } => (head_pieces(&ov.query, &[], false), lang),
+                Card::Translation { source_lang, .. } => {
+                    (head_pieces(&ov.query, &[], false), source_lang)
+                }
             };
             f.rule('┬');
             f.header(left, Some(r.name(lang)), None);
@@ -431,7 +441,7 @@ pub(super) fn overview(r: &Renderer, ov: &Overview, width: usize, gutter: usize)
     if ov.notice.is_some() || !ov.more.is_empty() {
         if !open {
             f.rule('┬');
-            f.header(head_pieces(&ov.query, &[]), None, None);
+            f.header(head_pieces(&ov.query, &[], false), None, None);
             open = true;
         } else {
             f.rule('┼');

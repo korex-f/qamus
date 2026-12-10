@@ -219,7 +219,7 @@ fn overview_cards_and_order() {
     };
     assert_eq!(target_lang, &lang("fr"));
     assert_eq!(senses.len(), 2);
-    assert_eq!(ov.more, ["--fr", "--def"]);
+    assert_eq!(ov.more, ["--fr", "--def", "--say"], "run has recordings");
 }
 
 #[test]
@@ -613,4 +613,12 @@ fn audio_paths_are_validated() {
     assert!(!ok("a/f.ogg?x=1"));
     assert!(!ok("a b/f.ogg"));
     assert!(!ok(&"a".repeat(301)));
+}
+
+#[test]
+fn overview_hints_say_only_when_there_is_audio() {
+    let p = testpack::pack();
+    let hit = first_hit(&p, "courir", "fr");
+    let ov = p.overview(&[hit], "courir", &[lang("en")]).unwrap();
+    assert!(!ov.more.contains(&"--say".to_owned()), "{:?}", ov.more);
 }

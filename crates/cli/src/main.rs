@@ -2,6 +2,7 @@
 //! renders. No lookup logic lives here.
 
 mod out;
+mod play;
 mod progress;
 mod render;
 mod shellgen;
@@ -204,6 +205,15 @@ struct LookupArgs {
     /// Ignore the online cache and refetch (online definitions only).
     #[arg(long)]
     refresh: bool,
+
+    /// Play the word's pronunciation (a Wikimedia Commons recording,
+    /// downloaded on demand and cached) instead of printing the entry.
+    #[arg(long, conflicts_with_all = ["json", "def", "to"])]
+    say: bool,
+
+    /// With --say: prefer this accent (BrE, AmE, ...), case-insensitive.
+    #[arg(long, value_name = "ACCENT", requires = "say")]
+    accent: Option<String>,
 
     /// Never use the network: packs only, a word they lack is not found
     /// (also on when $QAMUS_OFFLINE is 1 or true).
@@ -551,6 +561,17 @@ fn lookup(args: LookupArgs, output: &Output) -> anyhow::Result<u8> {
     }
     let r = output.renderer(langs);
     let lang = args.lang;
+    if args.say {
+        return say(
+            &dict,
+            &query,
+            lang.as_ref(),
+            args.accent.as_deref(),
+            offline,
+            output,
+            &r,
+        );
+    }
 
     let result = if let Some(to) = args.to {
         dict.bilingual(&query, &to, lang.as_ref())
@@ -577,6 +598,31 @@ fn lookup(args: LookupArgs, output: &Output) -> anyhow::Result<u8> {
             Err(e.into())
         }
     }
+}
+
+/// `--say`: play the recording of `query` (stderr names the file and its
+/// Commons page). Exit 1 when the word, or a recording of it, is not found.
+fn say(
+    dict: &Dictionary,
+    query: &str,
+    lang: Option<&LangCode>,
+    accent: Option<&str>,
+    offline: bool,
+    output: &Output,
+    r: &Renderer,
+) -> anyhow::Result<u8> {
+    let Some((word, _, audio)) = dict.audio(query, lang, accent)? else {
+        let ctx = Ctx::new(dict, lang, query);
+        if dict.in_packs(query, lang)? {
+            writeln!(anstream::stderr(), "{}", r.no_recording(query))?;
+            return Ok(NOT_FOUND);
+        }
+        return show::<Shown>(None, &ctx, output, |s| s.render(r), r);
+    };
+    let player = play::require_player()?;
+    writeln!(anstream::stderr(), "{}", play::credit_line(&word, &audio))?;
+    play::play(&audio, player, offline)?;
+    Ok(FOUND)
 }
 
 /// The three entry kinds a lookup can show.
@@ -816,6 +862,7 @@ fn print_json_error(err: &anyhow::Error) {
         Some(Error::NoPack) => "no_pack",
         Some(Error::PackSchema { .. } | Error::PackData(_)) => "pack",
         Some(Error::Install(_) | Error::Checksum { .. }) => "install",
+        Some(Error::Audio(_)) => "other",
         Some(_) => "cache",
         None => "other",
     };

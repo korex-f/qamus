@@ -355,6 +355,18 @@ impl Dictionary {
         Ok(None)
     }
 
+    /// Whether any installed pack has `query` (optionally in `lang`). Packs
+    /// only; [`Error::NoPack`] when none is installed.
+    pub fn in_packs(&self, query: &str, lang: Option<&LangCode>) -> Result<bool, Error> {
+        self.require_packs()?;
+        for pack in &self.packs {
+            if !pack.find(query, lang)?.is_empty() {
+                return Ok(true);
+            }
+        }
+        Ok(false)
+    }
+
     /// Download (or reuse the cached copy of) a recording; offline mode
     /// ([`Dictionary::offline`]) serves the cache only.
     pub fn fetch_audio(

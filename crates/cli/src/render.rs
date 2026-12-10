@@ -103,7 +103,7 @@ impl Renderer {
             return frame::bilingual(self, e, w, frame::GUTTER).to_ansi();
         }
         let mut o = String::new();
-        headword_line(&mut o, &e.headword, &e.pronunciations);
+        headword_line(&mut o, &e.headword, &e.pronunciations, !e.audio.is_empty());
         match_note(&mut o, e.match_kind, &e.query, &e.headword);
         for (i, sec) in e.sections.iter().enumerate() {
             section_line(
@@ -132,7 +132,7 @@ impl Renderer {
             return frame::definition(self, e, w, frame::GUTTER).to_ansi();
         }
         let mut o = String::new();
-        headword_line(&mut o, &e.headword, &e.pronunciations);
+        headword_line(&mut o, &e.headword, &e.pronunciations, !e.audio.is_empty());
         let _ = writeln!(o, "{DIM}{}{DIM:#}", self.name(&e.lang));
         match_note(&mut o, e.match_kind, &e.query, &e.headword);
         for (i, sec) in e.sections.iter().enumerate() {
@@ -170,14 +170,14 @@ impl Renderer {
                     lang,
                     headword,
                     pronunciations,
+                    audio,
                     senses,
-                    ..
                 } => {
                     if i > 0 {
                         o.push('\n');
                     }
                     let _ = writeln!(o, "{HEADER}Definition — {}{HEADER:#}", self.name(lang));
-                    headword_line(&mut o, headword, pronunciations);
+                    headword_line(&mut o, headword, pronunciations, !audio.is_empty());
                     let w = senses.iter().map(|s| s.pos_label.chars().count()).max();
                     for s in senses {
                         let pos = pad(&s.pos_label, w.unwrap_or(0));
@@ -236,6 +236,10 @@ impl Renderer {
     }
 
     /// "Did you mean: a, b?" (words once each); `None` when there are none.
+    pub fn no_recording(&self, query: &str) -> String {
+        format!("{ERR}No recording:{ERR:#} the pack has no pronunciation audio for “{query}”.")
+    }
+
     pub fn did_you_mean(&self, s: &[qamus_core::Suggestion]) -> Option<String> {
         let mut words: Vec<&str> = Vec::new();
         for x in s {
@@ -309,6 +313,11 @@ impl Renderer {
             "  Example sentences: Tatoeba (https://tatoeba.org), CC BY 2.0 FR; each pair\n  \
              keeps its authors (see `--json`)."
         );
+        let _ = writeln!(
+            o,
+            "  Pronunciation recordings (`--say`) are streamed from Wikimedia Commons on\n  \
+             demand; each file's licence is on its Commons page (see the credit line)."
+        );
         let _ = writeln!(o, "\n{HEADER}Paths{HEADER:#}");
         let show = |p: Option<&Path>| p.map_or("(unknown)".into(), |p| p.display().to_string());
         let _ = writeln!(o, "  packs: {}", show(packs_dir));
@@ -337,14 +346,22 @@ pub fn error_text(err: &anyhow::Error) -> String {
 
 // ---- shared pieces -------------------------------------------------------------
 
-fn headword_line(o: &mut String, headword: &str, prons: &[Pronunciation]) {
+fn headword_line(o: &mut String, headword: &str, prons: &[Pronunciation], audio: bool) {
     let ipa = ipa_text(prons);
-    if ipa.is_empty() {
-        let _ = writeln!(o, "{BOLD}{headword}{BOLD:#}");
+    let note = if audio {
+        format!("  {DIM}{SPEAKER}{DIM:#}")
     } else {
-        let _ = writeln!(o, "{BOLD}{headword}{BOLD:#}  {ipa}");
+        String::new()
+    };
+    if ipa.is_empty() {
+        let _ = writeln!(o, "{BOLD}{headword}{BOLD:#}{note}");
+    } else {
+        let _ = writeln!(o, "{BOLD}{headword}{BOLD:#}  {ipa}{note}");
     }
 }
+
+/// Marks an entry that has a recording (`--say`).
+pub(crate) const SPEAKER: &str = "♪";
 
 /// `| BrE x, AmE y |`; one transcription carrying both accents is shown once
 /// without labels. Slashes are stripped. Empty when there is no IPA.
