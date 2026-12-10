@@ -14,6 +14,7 @@
 //! # Ok::<(), qamus_core::Error>(())
 //! ```
 
+pub mod audio;
 pub mod cache;
 pub mod dictionary;
 pub mod entry;
@@ -63,6 +64,8 @@ pub enum Error {
     Install(String),
     #[error("checksum mismatch: expected sha256 {expected}, got {actual}")]
     Checksum { expected: String, actual: String },
+    #[error("audio: {0}")]
+    Audio(String),
     #[error("no offline data installed: run `qamus data install en-fr`")]
     NoPack,
 }

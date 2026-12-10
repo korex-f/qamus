@@ -1047,7 +1047,7 @@ fn extend_unique(into: &mut Vec<String>, items: Vec<String>) {
 
 /// `Received-Pronunciation` / `UK` → `BrE`, `General-American` / `US` →
 /// `AmE`; anything else is kept as is.
-fn normalize_accent(raw: &str) -> String {
+pub(crate) fn normalize_accent(raw: &str) -> String {
     match raw
         .trim()
         .to_ascii_lowercase()

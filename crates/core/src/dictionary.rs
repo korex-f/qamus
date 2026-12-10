@@ -332,6 +332,39 @@ impl Dictionary {
         Ok(all)
     }
 
+    /// The recording to play for `query`: the first pack hit that has any,
+    /// preferring `accent` (case-insensitive), else BrE, else the first.
+    /// `Ok(None)`: no pack has the word, or none of its hits has a recording.
+    /// [`Error::NoPack`] when no pack is installed. See
+    /// [`Dictionary::fetch_audio`] to get the file.
+    pub fn audio(
+        &self,
+        query: &str,
+        lang: Option<&LangCode>,
+        accent: Option<&str>,
+    ) -> Result<Option<crate::audio::Chosen>, Error> {
+        self.require_packs()?;
+        for pack in &self.packs {
+            for hit in pack.find(query, lang)? {
+                let list = pack.audio(hit.headword_id)?;
+                if let Some(a) = crate::audio::choose(&list, accent) {
+                    return Ok(Some((hit.word, hit.lang, a)));
+                }
+            }
+        }
+        Ok(None)
+    }
+
+    /// Download (or reuse the cached copy of) a recording; offline mode
+    /// ([`Dictionary::offline`]) serves the cache only.
+    pub fn fetch_audio(
+        &self,
+        audio: &crate::entry::Audio,
+        format: crate::audio::Format,
+    ) -> Result<std::path::PathBuf, Error> {
+        crate::audio::fetch(audio, format, self.refresh, self.offline)
+    }
+
     fn require_packs(&self) -> Result<(), Error> {
         if self.packs.is_empty() {
             Err(Error::NoPack)
@@ -844,5 +877,33 @@ mod tests {
             Err(Error::NoPack)
         ));
         assert_eq!(d.fuzzy("courri", None, 1).unwrap().len(), 1);
+    }
+
+    #[test]
+    fn audio_picks_by_accent_and_needs_a_pack() {
+        let d = pack_dict();
+        let (word, lang, a) = d.audio("run", None, None).unwrap().unwrap();
+        assert_eq!((word.as_str(), lang.as_str()), ("run", "en"));
+        assert_eq!(a.file, "En-uk-run.ogg", "BrE by default");
+        let (_, _, a) = d.audio("ran", None, Some("ame")).unwrap().unwrap();
+        assert_eq!(
+            a.file, "En-us-run.ogg",
+            "inflection, accent case-insensitive"
+        );
+        // A word with recordings in French only: -l picks the language.
+        let (_, lang, a) = d.audio("course", None, None).unwrap().unwrap();
+        assert_eq!((lang.as_str(), a.accents[0].as_str()), ("fr", "France"));
+        assert!(
+            d.audio("course", Some(&code("en")), None)
+                .unwrap()
+                .is_none()
+        );
+        // Found word without recordings, and unknown word.
+        assert!(d.audio("courir", None, None).unwrap().is_none());
+        assert!(d.audio("zzzz", None, None).unwrap().is_none());
+        assert!(matches!(
+            dict(Mock::default()).audio("run", None, None),
+            Err(Error::NoPack)
+        ));
     }
 }
