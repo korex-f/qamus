@@ -78,7 +78,7 @@ impl Renderer {
 
     pub fn bilingual(&self, e: &BilingualEntry) -> String {
         if let Some(w) = self.frame {
-            return frame::bilingual(self, e, w);
+            return frame::bilingual(self, e, w, frame::GUTTER).to_ansi();
         }
         let mut o = String::new();
         headword_line(&mut o, &e.headword, &e.pronunciations);
@@ -107,7 +107,7 @@ impl Renderer {
 
     pub fn definition(&self, e: &DefinitionEntry) -> String {
         if let Some(w) = self.frame {
-            return frame::definition(self, e, w);
+            return frame::definition(self, e, w, frame::GUTTER).to_ansi();
         }
         let mut o = String::new();
         headword_line(&mut o, &e.headword, &e.pronunciations);
@@ -139,7 +139,7 @@ impl Renderer {
 
     pub fn overview(&self, ov: &Overview) -> String {
         if let Some(w) = self.frame {
-            return frame::overview(self, ov, w);
+            return frame::overview(self, ov, w, frame::GUTTER).to_ansi();
         }
         let mut o = String::new();
         for (i, card) in ov.cards.iter().enumerate() {

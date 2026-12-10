@@ -7,52 +7,113 @@
 use super::*;
 use crate::wrap::{Line, Piece, line_width, piece, plain, render_line, width, wrap};
 
-/// Gutter width; the `│` and one space follow it.
-const GUTTER: usize = 7;
+/// Gutter width of the CLI frame; the `│` and one space follow it.
+pub(crate) const GUTTER: usize = 7;
 const DIRECTION: Style = Style::new().fg_color(Some(anstyle::Color::Ansi(AnsiColor::Cyan)));
+
+/// One row of a laid-out entry. The same rows feed the ANSI frame (CLI) and
+/// the TUI pane, so both show identical content, order and wrapping.
+#[derive(Clone, Debug, PartialEq)]
+pub(crate) enum Row {
+    /// A horizontal rule; `┬` top, `┼` between blocks, `┴` bottom.
+    Rule(char),
+    /// A wrapped line with an optional gutter label (POS letter, sense number).
+    Text {
+        gutter: Option<(String, Style)>,
+        line: Line,
+    },
+    /// A blank line between two overview frames.
+    Gap,
+    /// A dim line below the closing rule, spanning the full width.
+    Footer(Line),
+}
+
+/// A laid-out entry: rows for a given `width` and `gutter`.
+#[derive(Clone, Debug, PartialEq)]
+pub(crate) struct Doc {
+    pub width: usize,
+    pub gutter: usize,
+    pub rows: Vec<Row>,
+}
+
+impl Doc {
+    /// The bat-style frame as an ANSI string.
+    pub(crate) fn to_ansi(&self) -> String {
+        let mut out = String::new();
+        for row in &self.rows {
+            match row {
+                Row::Rule(joint) => {
+                    let left = "─".repeat(self.gutter);
+                    let right = "─".repeat(self.width.saturating_sub(self.gutter + 1));
+                    let _ = writeln!(out, "{DIM}{left}{joint}{right}{DIM:#}");
+                }
+                Row::Text { gutter, line } => {
+                    let (label, style) =
+                        gutter.as_ref().map_or(("", DIM), |(l, s)| (l.as_str(), *s));
+                    let lw = width(label);
+                    let left = self.gutter.saturating_sub(lw) / 2;
+                    let right = self.gutter.saturating_sub(lw + left);
+                    let _ = write!(
+                        out,
+                        "{}{style}{label}{style:#}{}{DIM}│{DIM:#}",
+                        " ".repeat(left),
+                        " ".repeat(right)
+                    );
+                    if !line.is_empty() {
+                        out.push(' ');
+                        out.push_str(&render_line(line));
+                    }
+                    out.push('\n');
+                }
+                Row::Gap => out.push('\n'),
+                Row::Footer(line) => {
+                    let _ = writeln!(out, "{}", render_line(line));
+                }
+            }
+        }
+        out
+    }
+}
 
 struct Frame {
     width: usize,
-    out: String,
+    gutter: usize,
+    rows: Vec<Row>,
 }
 
 impl Frame {
-    fn new(width: usize) -> Self {
+    fn new(width: usize, gutter: usize) -> Self {
         Self {
             width,
-            out: String::new(),
+            gutter,
+            rows: Vec::new(),
         }
     }
 
-    /// Columns of the content column: the terminal width minus the gutter,
-    /// the `│` and the space after it.
+    fn finish(self) -> Doc {
+        Doc {
+            width: self.width,
+            gutter: self.gutter,
+            rows: self.rows,
+        }
+    }
+
+    /// Columns of the content column: the width minus the gutter, the `│`
+    /// and the space after it.
     fn w(&self) -> usize {
-        self.width.saturating_sub(GUTTER + 2)
+        self.width.saturating_sub(self.gutter + 2)
     }
 
     /// `joint` is `┬` (top), `┼` (between blocks) or `┴` (bottom).
     fn rule(&mut self, joint: char) {
-        let left = "─".repeat(GUTTER);
-        let right = "─".repeat(self.width.saturating_sub(GUTTER + 1));
-        let _ = writeln!(self.out, "{DIM}{left}{joint}{right}{DIM:#}");
+        self.rows.push(Row::Rule(joint));
     }
 
     fn row(&mut self, gutter: Option<(&str, Style)>, line: &[Piece]) {
-        let (label, style) = gutter.unwrap_or(("", DIM));
-        let lw = width(label);
-        let left = GUTTER.saturating_sub(lw) / 2;
-        let right = GUTTER.saturating_sub(lw + left);
-        let _ = write!(
-            self.out,
-            "{}{style}{label}{style:#}{}{DIM}│{DIM:#}",
-            " ".repeat(left),
-            " ".repeat(right)
-        );
-        if !line.is_empty() {
-            self.out.push(' ');
-            self.out.push_str(&render_line(line));
-        }
-        self.out.push('\n');
+        self.rows.push(Row::Text {
+            gutter: gutter.map(|(l, st)| (l.to_owned(), st)),
+            line: line.to_vec(),
+        });
     }
 
     /// The gutter label goes on the first line only.
@@ -89,7 +150,7 @@ impl Frame {
     /// Dim lines below the closing rule.
     fn footer(&mut self, text: &str) {
         for line in wrap(&[piece(text, DIM)], 2, 2, self.width) {
-            let _ = writeln!(self.out, "{}", render_line(&line));
+            self.rows.push(Row::Footer(line));
         }
     }
 
@@ -265,8 +326,8 @@ fn inflection_note(kind: MatchKind, query: &str, headword: &str) -> Option<Strin
 
 // ---- entry points ------------------------------------------------------------
 
-pub(super) fn bilingual(r: &Renderer, e: &BilingualEntry, width: usize) -> String {
-    let mut f = Frame::new(width);
+pub(super) fn bilingual(r: &Renderer, e: &BilingualEntry, width: usize, gutter: usize) -> Doc {
+    let mut f = Frame::new(width, gutter);
     f.rule('┬');
     f.header(
         head_pieces(&e.headword, &e.pronunciations),
@@ -296,11 +357,11 @@ pub(super) fn bilingual(r: &Renderer, e: &BilingualEntry, width: usize) -> Strin
     }
     f.rule('┴');
     f.footer(&pack_footer_text(&e.pack.attribution));
-    f.out
+    f.finish()
 }
 
-pub(super) fn definition(r: &Renderer, e: &DefinitionEntry, width: usize) -> String {
-    let mut f = Frame::new(width);
+pub(super) fn definition(r: &Renderer, e: &DefinitionEntry, width: usize, gutter: usize) -> Doc {
+    let mut f = Frame::new(width, gutter);
     f.rule('┬');
     f.header(
         head_pieces(&e.headword, &e.pronunciations),
@@ -331,18 +392,18 @@ pub(super) fn definition(r: &Renderer, e: &DefinitionEntry, width: usize) -> Str
         (None, Some(p)) => f.footer(&rest_footer_text(p)),
         _ => {}
     }
-    f.out
+    f.finish()
 }
 
-pub(super) fn overview(r: &Renderer, ov: &Overview, width: usize) -> String {
-    let mut f = Frame::new(width);
+pub(super) fn overview(r: &Renderer, ov: &Overview, width: usize, gutter: usize) -> Doc {
+    let mut f = Frame::new(width, gutter);
     let mut open = false;
     let mut first = true;
     for card in &ov.cards {
         let is_def = matches!(card, Card::Definition { .. });
         if open && is_def {
             f.rule('┴');
-            f.out.push('\n');
+            f.rows.push(Row::Gap);
             open = false;
         }
         if !open {
@@ -389,7 +450,7 @@ pub(super) fn overview(r: &Renderer, ov: &Overview, width: usize) -> String {
     if open {
         f.rule('┴');
     }
-    f.out
+    f.finish()
 }
 
 fn overview_card(f: &mut Frame, card: &Card) {
