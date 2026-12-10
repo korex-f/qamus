@@ -75,6 +75,11 @@ INSERT INTO examples (id, sense_id, translation_id, section_id, ord, text, text_
   -- untranslated example hanging on a translation: hidden from bilingual()
   (7,NULL,4,2,1,'Run, Forrest!','en',NULL,'wiktionary','translation',NULL,NULL,NULL,NULL);
 
+INSERT INTO audio (id, headword_id, ord, file, ogg, mp3, accents) VALUES
+  (1,1,0,'En-us-run.ogg','c/c1/En-us-run.ogg','transcoded/c/c1/En-us-run.ogg/En-us-run.ogg.mp3','["AmE"]'),
+  (2,1,1,'En-uk-run.ogg','a/a1/En-uk-run.ogg','transcoded/a/a1/En-uk-run.ogg/En-uk-run.ogg.mp3','["BrE"]'),
+  (3,3,0,'LL-Q150 (fra)-Ana-course.wav','e/e6/LL-Q150_%28fra%29-Ana-course.wav','transcoded/e/e6/LL-Q150_%28fra%29-Ana-course.wav/LL-Q150_%28fra%29-Ana-course.wav.mp3','["France","Lyon"]');
+
 INSERT INTO synonyms (section_id, sense_id, word) VALUES
   (2,3,'sprint'),(2,3,'dash'),(2,4,'dash'),(2,4,'operate');
 "#;

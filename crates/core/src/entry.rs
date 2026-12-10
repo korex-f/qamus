@@ -25,6 +25,59 @@ pub struct Pronunciation {
     pub accents: Vec<String>,
 }
 
+/// Where recordings are served from; the pack stores paths relative to it.
+pub const AUDIO_BASE: &str = "https://upload.wikimedia.org/wikipedia/commons/";
+
+const FILE_NAME: &percent_encoding::AsciiSet = &percent_encoding::NON_ALPHANUMERIC
+    .remove(b'-')
+    .remove(b'_')
+    .remove(b'.')
+    .remove(b'~');
+
+/// One pronunciation recording on Wikimedia Commons. Each file has its own
+/// licence, shown on its Commons page (`credit_url`).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct Audio {
+    /// Commons file name, for credit.
+    pub file: String,
+    #[serde(skip_serializing_if = "is_empty_vec")]
+    pub accents: Vec<String>,
+    pub ogg_url: String,
+    pub mp3_url: String,
+    pub credit_url: String,
+}
+
+impl Audio {
+    /// Build from the pack's relative paths. `None` when a path is not a plain
+    /// relative path (empty, absolute, containing `..`, `?`, `#`, a
+    /// backslash, whitespace or control characters).
+    pub fn new(file: String, ogg: &str, mp3: &str, accents: Vec<String>) -> Option<Audio> {
+        let ok = |p: &str| {
+            !p.is_empty()
+                && p.len() <= 300
+                && !p.starts_with('/')
+                && !p.contains("..")
+                && !p.contains(['?', '#', '\\'])
+                && !p.chars().any(|c| c.is_control() || c.is_whitespace())
+        };
+        if !ok(ogg) || !ok(mp3) || file.is_empty() {
+            return None;
+        }
+        let name = file.replace(' ', "_");
+        let credit_url = format!(
+            "https://commons.wikimedia.org/wiki/File:{}",
+            percent_encoding::utf8_percent_encode(&name, FILE_NAME)
+        );
+        Some(Audio {
+            file,
+            accents,
+            ogg_url: format!("{AUDIO_BASE}{ogg}"),
+            mp3_url: format!("{AUDIO_BASE}{mp3}"),
+            credit_url,
+        })
+    }
+}
+
 /// An inflected form, e.g. `ran` with tags `["past"]`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Form {
@@ -141,6 +194,9 @@ pub struct BilingualEntry {
     pub match_kind: MatchKind,
     #[serde(skip_serializing_if = "is_empty_vec")]
     pub pronunciations: Vec<Pronunciation>,
+    /// Recordings (Wikimedia Commons), when the pack has any.
+    #[serde(skip_serializing_if = "is_empty_vec")]
+    pub audio: Vec<Audio>,
     pub sections: Vec<BilingualSection>,
     #[serde(skip_serializing_if = "is_empty_vec")]
     pub more_examples: Vec<ExamplePair>,
@@ -185,6 +241,9 @@ pub struct DefinitionEntry {
     pub match_kind: MatchKind,
     #[serde(skip_serializing_if = "is_empty_vec")]
     pub pronunciations: Vec<Pronunciation>,
+    /// Recordings (pack entries only).
+    #[serde(skip_serializing_if = "is_empty_vec")]
+    pub audio: Vec<Audio>,
     pub sections: Vec<DefinitionSection>,
     /// `pack` or `wiktionary` (the REST fallback).
     pub source: String,
@@ -221,6 +280,8 @@ pub enum Card {
         headword: String,
         #[serde(skip_serializing_if = "is_empty_vec")]
         pronunciations: Vec<Pronunciation>,
+        #[serde(skip_serializing_if = "is_empty_vec")]
+        audio: Vec<Audio>,
         senses: Vec<CardSense>,
     },
     Synonyms {

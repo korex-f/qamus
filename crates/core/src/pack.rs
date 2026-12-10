@@ -25,8 +25,14 @@ pub mod testpack;
 #[cfg(test)]
 mod tests;
 
-/// The pack schema, as SQL. Ends with `PRAGMA user_version = 1`.
-pub const PACK_SCHEMA_SQL: &str = include_str!("../migrations/pack/0001_init.sql");
+/// The pack schema, as SQL: `0001_init.sql` (ends with `PRAGMA user_version = 1`)
+/// plus the optional additive tables (`0002_audio.sql`). Optional tables never
+/// bump the version; readers check `sqlite_master` for them.
+pub const PACK_SCHEMA_SQL: &str = concat!(
+    include_str!("../migrations/pack/0001_init.sql"),
+    "\n",
+    include_str!("../migrations/pack/0002_audio.sql"),
+);
 /// Schema version this build reads and the importer writes.
 pub const PACK_SCHEMA_VERSION: u32 = 1;
 
@@ -113,6 +119,8 @@ pub fn known_langs() -> Vec<LangCode> {
 pub struct Pack {
     conn: Connection,
     meta: BTreeMap<String, String>,
+    /// The optional `audio` table exists (packs built before audio lack it).
+    has_audio: bool,
 }
 
 impl Pack {
@@ -152,12 +160,52 @@ impl Pack {
                 supported: PACK_SCHEMA_VERSION,
             });
         }
-        Ok(Pack { conn, meta })
+        let has_audio = conn
+            .query_row(
+                "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'audio'",
+                [],
+                |_| Ok(()),
+            )
+            .optional()?
+            .is_some();
+        Ok(Pack {
+            conn,
+            meta,
+            has_audio,
+        })
     }
 
     /// All `pack_meta` rows.
     pub fn meta(&self) -> &BTreeMap<String, String> {
         &self.meta
+    }
+
+    /// Recordings of a headword in `ord` order (empty for a pack without the
+    /// optional `audio` table).
+    pub fn audio(&self, headword_id: i64) -> Result<Vec<Audio>, Error> {
+        if !self.has_audio {
+            return Ok(Vec::new());
+        }
+        let rows = self
+            .conn
+            .prepare_cached(
+                "SELECT file, ogg, mp3, accents FROM audio WHERE headword_id = ?1 ORDER BY ord, id",
+            )?
+            .query_map([headword_id], |r| {
+                Ok((
+                    r.get::<_, String>(0)?,
+                    r.get::<_, String>(1)?,
+                    r.get::<_, String>(2)?,
+                    r.get::<_, Option<String>>(3)?,
+                ))
+            })?
+            .collect::<Result<Vec<_>, _>>()?;
+        rows.into_iter()
+            .map(|(file, ogg, mp3, accents)| {
+                Audio::new(file, &ogg, &mp3, parse_json_vec(accents.as_deref())?)
+                    .ok_or_else(|| Error::PackData(format!("audio row with a bad path: {ogg}")))
+            })
+            .collect()
     }
 
     /// Pack name, e.g. `en-fr` (empty if the pack omits it).
@@ -519,6 +567,7 @@ impl Pack {
             target_lang: target.clone(),
             match_kind: hit.match_kind,
             pronunciations: pronunciations(&sections)?,
+            audio: self.audio(hit.headword_id)?,
             sections: out,
             more_examples: more,
             pack: self.info(),
@@ -671,6 +720,7 @@ impl Pack {
             lang: hit.lang.clone(),
             match_kind: hit.match_kind,
             pronunciations: pronunciations(&sections)?,
+            audio: self.audio(hit.headword_id)?,
             sections: out,
             source: "pack".to_owned(),
             pack: Some(self.info()),
@@ -708,6 +758,7 @@ impl Pack {
                     lang: hit.lang.clone(),
                     headword: hit.word.clone(),
                     pronunciations: def.pronunciations.clone(),
+                    audio: def.audio.clone(),
                     senses,
                 });
             }

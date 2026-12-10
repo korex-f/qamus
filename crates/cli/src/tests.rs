@@ -251,6 +251,7 @@ fn entry(headword: &str, source: &str, target: &str) -> BilingualEntry {
         source_lang: code(source),
         target_lang: code(target),
         match_kind: MatchKind::Exact,
+        audio: vec![],
         pronunciations: vec![],
         sections: vec![],
         more_examples: vec![],
@@ -426,6 +427,7 @@ fn renders_overview_and_notice() {
             Card::Definition {
                 lang: code("en"),
                 headword: "run".into(),
+                audio: vec![],
                 pronunciations: vec![],
                 senses: vec![CardSense {
                     pos_label: "noun".into(),
@@ -492,6 +494,7 @@ fn senses_are_numbered_by_position() {
         headword: "run".into(),
         lang: code("en"),
         match_kind: MatchKind::Exact,
+        audio: vec![],
         pronunciations: vec![],
         sections: vec![DefinitionSection {
             pos: "noun".into(),
@@ -754,6 +757,7 @@ fn frame_overview() {
             Card::Definition {
                 lang: code("en"),
                 headword: "run".into(),
+                audio: vec![],
                 pronunciations: vec![],
                 senses: vec![CardSense {
                     pos_label: "noun".into(),
@@ -818,6 +822,7 @@ fn frame_definition_with_subsenses_and_synonyms() {
         headword: "run".into(),
         lang: code("en"),
         match_kind: MatchKind::Exact,
+        audio: vec![],
         pronunciations: vec![],
         sections: vec![DefinitionSection {
             pos: "verb".into(),

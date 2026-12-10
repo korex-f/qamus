@@ -171,6 +171,7 @@ impl Renderer {
                     headword,
                     pronunciations,
                     senses,
+                    ..
                 } => {
                     if i > 0 {
                         o.push('\n');

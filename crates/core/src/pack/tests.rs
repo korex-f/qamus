@@ -529,3 +529,88 @@ fn fuzzy_bench() {
         }
     }
 }
+
+#[test]
+fn audio_rows_become_urls_and_credit() {
+    let p = testpack::pack();
+    let run = first_hit(&p, "run", "en");
+    let a = p.audio(run.headword_id).unwrap();
+    assert_eq!(a.len(), 2);
+    assert_eq!(a[0].file, "En-us-run.ogg");
+    assert_eq!(a[0].accents, ["AmE"]);
+    assert_eq!(
+        a[0].ogg_url,
+        "https://upload.wikimedia.org/wikipedia/commons/c/c1/En-us-run.ogg"
+    );
+    assert!(a[0].mp3_url.ends_with("/En-us-run.ogg.mp3"));
+    assert_eq!(
+        a[0].credit_url,
+        "https://commons.wikimedia.org/wiki/File:En-us-run.ogg"
+    );
+    let course = first_hit(&p, "course", "fr");
+    let a = p.audio(course.headword_id).unwrap();
+    assert_eq!(
+        a[0].credit_url,
+        "https://commons.wikimedia.org/wiki/File:LL-Q150_%28fra%29-Ana-course.wav"
+    );
+    // Headwords without rows.
+    assert!(
+        p.audio(first_hit(&p, "courir", "fr").headword_id)
+            .unwrap()
+            .is_empty()
+    );
+}
+
+#[test]
+fn audio_reaches_entries_and_the_overview_card() {
+    let p = testpack::pack();
+    let hit = first_hit(&p, "run", "en");
+    assert_eq!(
+        p.bilingual(&hit, &lang("fr")).unwrap().unwrap().audio.len(),
+        2
+    );
+    assert_eq!(p.definition(&hit).unwrap().audio.len(), 2);
+    let ov = p.overview(&[hit], "run", &[lang("fr")]).unwrap();
+    let Card::Definition { audio, .. } = &ov.cards[0] else {
+        panic!("definition card first")
+    };
+    assert_eq!(audio.len(), 2);
+    let json = serde_json::to_value(&ov).unwrap();
+    assert_eq!(json["cards"][0]["audio"][0]["file"], "En-us-run.ogg");
+    // Omitted when empty.
+    let hit = first_hit(&p, "courir", "fr");
+    let json = serde_json::to_value(p.definition(&hit).unwrap()).unwrap();
+    assert!(json.get("audio").is_none());
+}
+
+#[test]
+fn pack_without_the_audio_table_still_opens() {
+    // An old pack: 0001 only (what releases up to 0.1.7 built).
+    let conn = rusqlite::Connection::open_in_memory().unwrap();
+    conn.execute_batch(include_str!("../../migrations/pack/0001_init.sql"))
+        .unwrap();
+    conn.execute_batch(
+        "INSERT INTO pack_meta VALUES ('name','en-fr'),('schema','1'),('version','x'),('built_at','x'),\
+         ('sources','{}'),('license','l'),('attribution','a');
+         INSERT INTO languages VALUES ('en','English','English','ltr');
+         INSERT INTO headwords (id, lang, word, word_norm) VALUES (1,'en','run','run');
+         INSERT INTO pos_sections (id, headword_id, ord, pos, pos_label) VALUES (1,1,0,'noun','noun');",
+    )
+    .unwrap();
+    let p = Pack::from_connection(conn).unwrap();
+    assert!(p.audio(1).unwrap().is_empty());
+    let hit = first_hit(&p, "run", "en");
+    assert!(p.definition(&hit).unwrap().audio.is_empty());
+}
+
+#[test]
+fn audio_paths_are_validated() {
+    let ok = |o: &str| Audio::new("f.ogg".into(), o, "m.mp3", vec![]).is_some();
+    assert!(ok("a/b/f.ogg"));
+    assert!(!ok(""));
+    assert!(!ok("/a/f.ogg"));
+    assert!(!ok("a/../f.ogg"));
+    assert!(!ok("a/f.ogg?x=1"));
+    assert!(!ok("a b/f.ogg"));
+    assert!(!ok(&"a".repeat(301)));
+}
