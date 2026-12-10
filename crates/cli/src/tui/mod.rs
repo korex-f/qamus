@@ -9,11 +9,13 @@ mod view;
 #[cfg(test)]
 mod tests;
 
+use std::sync::Arc;
+use std::sync::mpsc::{self, Receiver, Sender};
 use std::time::Duration;
 
 use anyhow::Context;
 use qamus_core::history::{History, HistoryStore};
-use qamus_core::{Cache, Dictionary, Pack};
+use qamus_core::{Audio, Cache, Dictionary, Pack};
 use ratatui::crossterm::event::{self, Event};
 
 use app::{Action, App, Time};
@@ -58,18 +60,31 @@ fn event_loop(
     store: Option<&HistoryStore>,
     color: bool,
 ) -> anyhow::Result<()> {
+    let (tx, rx): (Sender<PlayResult>, Receiver<PlayResult>) = mpsc::channel();
+    let backend: Backend = Arc::new(real_playback);
     loop {
+        while let Ok(r) = rx.try_recv() {
+            app.play_finished(r);
+        }
         terminal.draw(|f| view::draw(f, app, color))?;
-        let timeout = app.next_deadline().map_or(Duration::from_secs(3600), |d| {
+        let mut timeout = app.next_deadline().map_or(Duration::from_secs(3600), |d| {
             d.saturating_duration_since(std::time::Instant::now())
         });
+        if app.playing {
+            // Wake up to notice the background playback finishing.
+            timeout = timeout.min(Duration::from_millis(100));
+        }
         if event::poll(timeout)? {
             loop {
-                if let Event::Key(k) = event::read()?
-                    && app.handle_key(k, Time::now()) == Action::Quit
-                {
-                    save_history(app, store);
-                    return Ok(());
+                if let Event::Key(k) = event::read()? {
+                    match app.handle_key(k, Time::now()) {
+                        Action::Quit => {
+                            save_history(app, store);
+                            return Ok(());
+                        }
+                        Action::Play(audio) => spawn_playback(audio, &tx, &backend),
+                        Action::Continue => {}
+                    }
                 }
                 // Batch whatever else is already waiting into one redraw.
                 if !event::poll(Duration::ZERO)? {
@@ -80,6 +95,27 @@ fn event_loop(
         app.tick(Time::now());
         save_history(app, store);
     }
+}
+
+type PlayResult = Result<(), String>;
+/// Downloads and plays one recording (swapped for a mock in tests).
+type Backend = Arc<dyn Fn(&Audio) -> PlayResult + Send + Sync>;
+
+/// Find a player, fetch the file (network allowed unless `$QAMUS_OFFLINE`)
+/// and play it. Runs on a worker thread.
+fn real_playback(audio: &Audio) -> PlayResult {
+    let player = crate::play::require_player().map_err(|e| e.to_string())?;
+    let offline = crate::resolve_offline(false, std::env::var("QAMUS_OFFLINE").ok().as_deref());
+    crate::play::play(audio, player, offline).map_err(|e| crate::render::error_text(&e))
+}
+
+/// Run `backend` on a thread so the UI never blocks; the result comes back
+/// through `tx`.
+fn spawn_playback(audio: Audio, tx: &Sender<PlayResult>, backend: &Backend) {
+    let (tx, backend) = (tx.clone(), Arc::clone(backend));
+    std::thread::spawn(move || {
+        let _ = tx.send(backend(&audio));
+    });
 }
 
 fn save_history(app: &mut App, store: Option<&HistoryStore>) {

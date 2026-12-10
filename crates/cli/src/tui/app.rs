@@ -6,7 +6,8 @@ use std::time::{Duration, Instant};
 
 use qamus_core::history::History;
 use qamus_core::{
-    BilingualEntry, DefinitionEntry, Dictionary, LangCode, LanguageInfo, Overview, SuggestMatch,
+    Audio, BilingualEntry, Card, DefinitionEntry, Dictionary, LangCode, LanguageInfo, Overview,
+    SuggestMatch,
 };
 use ratatui::crossterm::event::{KeyCode, KeyEvent, KeyEventKind, KeyModifiers};
 
@@ -50,10 +51,13 @@ impl Time {
     }
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Action {
     Continue,
     Quit,
+    /// Ctrl+S: the runner downloads and plays this recording in the
+    /// background, then calls [`App::play_finished`].
+    Play(Audio),
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -140,6 +144,8 @@ pub struct App {
     pub(super) no_pack: bool,
     /// One-shot message for the footer (cleared by the next key).
     pub(super) notice: Option<String>,
+    /// A recording is downloading or playing (the footer says so).
+    pub(super) playing: bool,
     history: History,
     recording: bool,
     history_dirty: bool,
@@ -179,6 +185,7 @@ impl App {
             help: false,
             no_pack,
             notice: None,
+            playing: false,
             history,
             recording,
             history_dirty: false,
@@ -201,6 +208,51 @@ impl App {
     /// Whether the history changed since the last call (the runner saves it).
     pub fn take_history_dirty(&mut self) -> bool {
         std::mem::take(&mut self.history_dirty)
+    }
+
+    /// Whether the entry on screen has a recording (the ♪ in the title).
+    pub fn has_audio(&self) -> bool {
+        match &self.loaded {
+            Loaded::Overview(o) => o
+                .cards
+                .iter()
+                .any(|c| matches!(c, Card::Definition { audio, .. } if !audio.is_empty())),
+            Loaded::Bilingual(b) => !b.audio.is_empty(),
+            Loaded::Definition(d) => !d.audio.is_empty(),
+            _ => false,
+        }
+    }
+
+    /// The runner reports the end of a playback (`Err`: the message to show).
+    pub fn play_finished(&mut self, result: Result<(), String>) {
+        self.playing = false;
+        if let Err(e) = result {
+            self.notice = Some(format!("♪ {e}"));
+        }
+    }
+
+    /// Ctrl+S: the selected word's recording (BrE first), asked of the core.
+    fn play_key(&mut self) -> Action {
+        if self.playing {
+            return Action::Continue;
+        }
+        let Some(item) = self.selected_item().cloned() else {
+            return Action::Continue;
+        };
+        match self.dict.audio(&item.word, Some(&item.lang), None) {
+            Ok(Some((_, _, audio))) => {
+                self.playing = true;
+                Action::Play(audio)
+            }
+            Ok(None) => {
+                self.notice = Some(format!("No recording for “{}”.", item.word));
+                Action::Continue
+            }
+            Err(e) => {
+                self.notice = Some(e.to_string());
+                Action::Continue
+            }
+        }
     }
 
     pub fn selected_item(&self) -> Option<&Item> {
@@ -316,6 +368,9 @@ impl App {
             } else {
                 Action::Continue
             };
+        }
+        if ctrl && code == KeyCode::Char('s') {
+            return self.play_key();
         }
         let typing_ok = self.focus == Focus::Entry || self.query.is_empty();
         if code == KeyCode::F(1) || (code == KeyCode::Char('?') && !ctrl && typing_ok) {

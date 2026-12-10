@@ -31,6 +31,10 @@ pub const HELP: &[(&str, &str)] = &[
     ("Ctrl+U  Ctrl+W", "clear the line / delete a word"),
     ("Ctrl+Delete  Ctrl+X", "forget the selected Recent word"),
     ("? or F1", "this help (? types while a query is open)"),
+    (
+        "Ctrl+S",
+        "play the pronunciation (♪ in the title when there is one)",
+    ),
     ("Ctrl+C  Ctrl+Q", "quit"),
 ];
 
@@ -330,7 +334,11 @@ fn entry_lines(app: &App, width: usize, color: bool) -> Vec<Line<'static>> {
 
 fn draw_entry(f: &mut Frame, area: Rect, app: &mut App, color: bool) {
     let focused = app.focus == Focus::Entry && !app.help;
-    let mut block = pane(app.mode_title(), focused, color);
+    let mut title = app.mode_title();
+    if app.has_audio() {
+        title.push_str(" ♪");
+    }
+    let mut block = pane(title, focused, color);
     let inner = block.inner(area);
     let lines = entry_lines(app, usize::from(inner.width).saturating_sub(1), color);
     let h = usize::from(inner.height);
@@ -352,11 +360,20 @@ fn draw_footer(f: &mut Frame, area: Rect, app: &App) {
         f.render_widget(Paragraph::new(line), area);
         return;
     }
+    if app.playing {
+        f.render_widget(Paragraph::new(Span::styled(" ♪ playing…", BOLD)), area);
+        return;
+    }
     let keys = match app.focus {
         Focus::Search => {
             " ↑↓ select  Tab view  Enter open  PgUp/PgDn scroll  ? help  Esc clear/quit"
         }
         Focus::Entry => " j/k scroll  PgUp/PgDn page  Tab view  Esc back to search  ? help",
+    };
+    let keys = if app.has_audio() {
+        keys.replacen("? help", "Ctrl+S ♪  ? help", 1)
+    } else {
+        keys.to_owned()
     };
     f.render_widget(Paragraph::new(Span::styled(keys, DIM)), area);
 }

@@ -589,3 +589,81 @@ fn resize_keeps_state() {
         assert!(s.contains("› run"), "{w}x{h}\n{s}");
     }
 }
+
+// ---- pronunciation audio ----------------------------------------------------
+
+#[test]
+fn ctrl_s_asks_the_runner_to_play_the_selected_word() {
+    let mut r = Rig::new();
+    r.search("run");
+    let Action::Play(a) = r.ctrl('s') else {
+        panic!("Ctrl+S on a word with recordings plays")
+    };
+    assert_eq!(a.file, "En-uk-run.ogg", "BrE first");
+    assert!(r.app.playing);
+    // A second press while playing is ignored.
+    assert_eq!(r.ctrl('s'), Action::Continue);
+    let s = screen(&mut r.app, 100, 24, true);
+    assert!(s.contains("♪ playing…"), "{s}");
+    // The runner reports back.
+    r.app.play_finished(Ok(()));
+    assert!(!r.app.playing && r.app.notice.is_none());
+    r.app.play_finished(Err("no audio player found".into()));
+    assert_eq!(r.app.notice.as_deref(), Some("♪ no audio player found"));
+    let s = screen(&mut r.app, 100, 24, true);
+    assert!(s.contains("no audio player found"), "{s}");
+}
+
+#[test]
+fn ctrl_s_without_a_recording_or_selection_does_nothing_loud() {
+    let mut r = Rig::new();
+    assert_eq!(r.ctrl('s'), Action::Continue, "nothing selected");
+    r.search("courir");
+    assert_eq!(r.ctrl('s'), Action::Continue);
+    assert_eq!(r.app.notice.as_deref(), Some("No recording for “courir”."));
+    assert!(!r.app.playing);
+    // Plain `s` still types.
+    let mut r = Rig::new();
+    r.key(KeyCode::Char('s'));
+    assert_eq!(r.app.query, "s");
+}
+
+#[test]
+fn the_title_and_footer_show_a_note_only_when_audio_exists() {
+    let mut r = Rig::new();
+    r.search("run");
+    assert!(r.app.has_audio());
+    let s = screen(&mut r.app, 120, 24, true);
+    assert!(s.contains("Overview ♪"), "{s}");
+    assert!(s.contains("Ctrl+S ♪"), "{s}");
+    let mut r = Rig::new();
+    r.search("courir");
+    assert!(!r.app.has_audio());
+    let s = screen(&mut r.app, 120, 24, true);
+    assert!(!s.contains('♪') && !s.contains("Ctrl+S"), "{s}");
+    // The help lists the key.
+    r.key(KeyCode::F(1));
+    assert!(screen(&mut r.app, 100, 30, true).contains("Ctrl+S"));
+}
+
+#[test]
+fn playback_runs_off_the_ui_thread_through_the_backend() {
+    use std::sync::{Arc, mpsc};
+    let (tx, rx) = mpsc::channel();
+    let ok: super::Backend = Arc::new(|a| {
+        assert_eq!(a.file, "En-uk-run.ogg");
+        Ok(())
+    });
+    let mut r = Rig::new();
+    r.search("run");
+    let Action::Play(a) = r.ctrl('s') else {
+        panic!()
+    };
+    super::spawn_playback(a.clone(), &tx, &ok);
+    assert_eq!(rx.recv_timeout(Duration::from_secs(5)).unwrap(), Ok(()));
+    let bad: super::Backend = Arc::new(|_| Err("boom".to_owned()));
+    super::spawn_playback(a, &tx, &bad);
+    let res = rx.recv_timeout(Duration::from_secs(5)).unwrap();
+    r.app.play_finished(res);
+    assert_eq!(r.app.notice.as_deref(), Some("♪ boom"));
+}
