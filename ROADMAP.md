@@ -33,8 +33,10 @@ Scope: an English↔French contextual bilingual dictionary (Oxford-Hachette styl
 - qamus-shell listed on the Omarchy marketplace (approved and verified 2026-12-10).
 - `qamus tui` (or bare `qamus` in a terminal): a full-screen offline dictionary with live suggestions, overview / bilingual / definition views and a shared history file (`$XDG_STATE_HOME/qamus/history.json`, `qamus_core::history`).
 
+- Pronunciation audio (v0.1.8): Wikimedia Commons recordings listed in the pack (optional `audio` table, pack schema stays 1), `audio[]` in the JSON, `qamus <word> --say [--accent]`, Ctrl+S in the TUI; files are downloaded on demand and cached in `$XDG_CACHE_HOME/qamus/audio/`.
+
 ## Next (in order)
-1. **Pronunciation audio.** Kaikki `sounds[]` carries Wikimedia Commons audio files (`ogg_url`/`mp3_url`, with accent tags) that the importer drops today. Store the file names per section (new pack migration, schema 2), expose them in the JSON (`pronunciations[].audio`, additive), add `qamus <word> --say [--accent BrE|AmE]` (downloads on demand from upload.wikimedia.org with the qamus User-Agent, cached in `$XDG_CACHE_HOME/qamus/audio/`, played with an available player such as `mpv`/`pw-play`), and a play key in the qamus-shell overlay. Licence: each file has its own Commons licence (mostly CC BY-SA / CC0), so keep the file name and credit the Commons page.
+1. **Pronunciation play key in qamus-shell** (the JSON `audio[]` and `qamus <word> --say` are ready; needs a marketplace re-verification).
 2. **GTK4 app** (`qamus-gtk`, `crates/gtk`, gtk4-rs / relm4) reading the same pack. Native bidi. AUR package, desktop file, icon and AppStream metadata.
 3. **Flathub** for the GTK app.
 

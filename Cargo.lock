@@ -718,7 +718,7 @@ dependencies = [
 
 [[package]]
 name = "qamus"
-version = "0.1.7"
+version = "0.1.8"
 dependencies = [
  "anstream",
  "anstyle",
@@ -737,7 +737,7 @@ dependencies = [
 
 [[package]]
 name = "qamus-core"
-version = "0.1.7"
+version = "0.1.8"
 dependencies = [
  "percent-encoding",
  "rusqlite",
@@ -753,7 +753,7 @@ dependencies = [
 
 [[package]]
 name = "qamus-pack"
-version = "0.1.7"
+version = "0.1.8"
 dependencies = [
  "anyhow",
  "clap",
