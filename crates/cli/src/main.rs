@@ -31,6 +31,7 @@ Examples:
   qamus run --json              stable JSON for scripts (schema 2)
   qamus run --offline           packs only, never the network
   qamus suggest hou             prefix completions (word<TAB>lang)
+  echo run | qamus --stdin      word from stdin (nothing in argv)
   qamus data install en-fr      download the offline data pack
   qamus --about                 licences, data credits, paths
 
@@ -164,8 +165,17 @@ enum Command {
 #[derive(Args, Default)]
 struct LookupArgs {
     /// Word or phrase to look up.
-    #[arg(value_name = "WORD", required = true)]
+    #[arg(
+        value_name = "WORD",
+        required_unless_present = "stdin",
+        conflicts_with = "stdin"
+    )]
     words: Vec<String>,
+
+    /// Read the word from standard input (first line, at most 4096 bytes)
+    /// instead of the arguments, so the text never shows in `ps`.
+    #[arg(long)]
+    stdin: bool,
 
     /// Full bilingual entry into this language (`--fr`, `--en`, `--<code>`
     /// are shorthands).
@@ -197,8 +207,13 @@ struct LookupArgs {
 #[derive(Args)]
 struct SuggestArgs {
     /// Typed prefix (case and diacritics are ignored).
-    #[arg(value_name = "PREFIX")]
+    #[arg(value_name = "PREFIX", conflicts_with = "stdin")]
     prefix: Vec<String>,
+
+    /// Read the prefix from standard input (first line, at most 4096 bytes)
+    /// instead of the arguments, so the text never shows in `ps`.
+    #[arg(long)]
+    stdin: bool,
 
     /// Most suggestions to print (1 to 50).
     #[arg(long, default_value_t = 10, value_name = "N")]
@@ -444,8 +459,37 @@ fn open_dictionary(
     )
 }
 
+/// Most bytes `--stdin` accepts.
+const STDIN_MAX: usize = 4096;
+
+/// The query from a reader: at most `STDIN_MAX` bytes of UTF-8, the text up
+/// to the first CR or LF, trimmed. May be empty.
+fn read_query(mut input: impl std::io::Read) -> anyhow::Result<String> {
+    use std::io::Read as _;
+    let mut buf = Vec::new();
+    input
+        .by_ref()
+        .take(STDIN_MAX as u64 + 1)
+        .read_to_end(&mut buf)
+        .context("reading standard input")?;
+    if buf.len() > STDIN_MAX {
+        anyhow::bail!("input too long (at most {STDIN_MAX} bytes)");
+    }
+    let text = String::from_utf8(buf).map_err(|_| anyhow::anyhow!("input is not valid UTF-8"))?;
+    let line = text.split(['\r', '\n']).next().unwrap_or_default();
+    Ok(line.trim().to_string())
+}
+
 fn lookup(args: LookupArgs, output: &Output) -> anyhow::Result<u8> {
-    let query = args.words.join(" ");
+    let query = if args.stdin {
+        let q = read_query(std::io::stdin().lock())?;
+        if q.is_empty() {
+            anyhow::bail!("no word given on standard input");
+        }
+        q
+    } else {
+        args.words.join(" ")
+    };
     let offline = resolve_offline(args.offline, std::env::var("QAMUS_OFFLINE").ok().as_deref());
     let mut dict = open_dictionary(args.lang.as_ref(), args.refresh, offline)?;
     let mut langs = Vec::new();
@@ -510,7 +554,11 @@ impl Serialize for Shown {
 }
 
 fn suggest(args: SuggestArgs, output: &Output) -> anyhow::Result<u8> {
-    let prefix = args.prefix.join(" ");
+    let prefix = if args.stdin {
+        read_query(std::io::stdin().lock())?
+    } else {
+        args.prefix.join(" ")
+    };
     let dict = Dictionary::new(Cache::open_in_memory()?, Vec::new())
         .with_packs(Pack::open_all().context("opening the installed data packs")?);
     let found = dict.suggest(&prefix, args.lang.as_ref(), args.limit)?;

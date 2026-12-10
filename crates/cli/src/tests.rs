@@ -873,3 +873,76 @@ fn style_flag_and_env_resolution() {
         ["--style=plain", "lookup", "maison"]
     );
 }
+
+#[test]
+fn read_query_takes_the_first_line_trimmed() {
+    let q = |b: &[u8]| read_query(b).map_err(|e| e.to_string());
+    assert_eq!(q(b"maison\n").unwrap(), "maison");
+    assert_eq!(q(b"  house  ").unwrap(), "house");
+    assert_eq!(q(b"first\r\nsecond\n").unwrap(), "first");
+    assert_eq!(q(b"first\rsecond").unwrap(), "first");
+    assert_eq!(q(b"\nsecond").unwrap(), "");
+    assert_eq!(q(b"").unwrap(), "");
+    assert_eq!(q("\u{e9}l\u{e8}ve".as_bytes()).unwrap(), "\u{e9}l\u{e8}ve");
+}
+
+#[test]
+fn read_query_rejects_long_and_non_utf8_input() {
+    let ok = vec![b'a'; STDIN_MAX];
+    assert_eq!(read_query(&ok[..]).unwrap().len(), STDIN_MAX);
+    let long = vec![b'a'; STDIN_MAX + 1];
+    let err = read_query(&long[..]).unwrap_err().to_string();
+    assert!(err.contains("input too long"), "{err}");
+    assert!(read_query(&b"caf\xe9"[..]).is_err());
+    // Too long wins even when the rest is not text.
+    let mut junk = vec![0xff; STDIN_MAX + 1];
+    junk[0] = b'a';
+    assert!(
+        read_query(&junk[..])
+            .unwrap_err()
+            .to_string()
+            .contains("too long")
+    );
+}
+
+#[test]
+fn stdin_flag_parses_for_lookup_suggest_and_the_shorthand() {
+    let subs = subcommand_names();
+    let norm = |a: &[&str]| -> Vec<String> {
+        let a = normalize_args(
+            a.iter().map(OsString::from).collect(),
+            &subs,
+            &["fr".into()],
+        );
+        std::iter::once("qamus".to_string())
+            .chain(a.into_iter().map(|a| a.to_string_lossy().into_owned()))
+            .collect()
+    };
+    let args = norm(&["--stdin", "--fr", "--offline"]);
+    assert_eq!(args[1], "lookup");
+    let cli = Cli::try_parse_from(args).unwrap();
+    let Some(Command::Lookup(a)) = cli.command else {
+        panic!("lookup expected");
+    };
+    assert!(a.stdin && a.words.is_empty() && a.offline);
+    assert_eq!(a.to.unwrap().as_str(), "fr");
+
+    let cli = Cli::try_parse_from(norm(&["lookup", "--stdin", "--def", "--json"])).unwrap();
+    assert!(matches!(cli.command, Some(Command::Lookup(a)) if a.stdin && a.def));
+
+    let cli = Cli::try_parse_from([
+        "qamus", "suggest", "--stdin", "--limit", "3", "-l", "fr", "--json",
+    ])
+    .unwrap();
+    let Some(Command::Suggest(a)) = cli.command else {
+        panic!("suggest expected");
+    };
+    assert!(a.stdin && a.prefix.is_empty() && a.limit == 3 && a.json);
+}
+
+#[test]
+fn stdin_conflicts_with_a_positional_and_lookup_needs_one_source() {
+    assert!(Cli::try_parse_from(["qamus", "lookup", "run", "--stdin"]).is_err());
+    assert!(Cli::try_parse_from(["qamus", "suggest", "hou", "--stdin"]).is_err());
+    assert!(Cli::try_parse_from(["qamus", "lookup"]).is_err());
+}
