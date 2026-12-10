@@ -1,7 +1,7 @@
 # Maintainer: Idris Akorede Ibrahim <idrisakoredeibrahim at gmail dot com>
 
 pkgname=qamus
-pkgver=0.1.5
+pkgver=0.1.6
 pkgrel=1
 pkgdesc='English↔French bilingual dictionary for the terminal (offline data)'
 arch=('x86_64' 'aarch64')
@@ -11,7 +11,7 @@ depends=('libgcc' 'glibc')
 makedepends=('cargo')
 options=('!lto') # makepkg's -flto turns aws-lc-sys (rustls crypto) objects into bitcode the Rust link can't resolve
 source=("$pkgname-$pkgver.tar.gz::$url/archive/refs/tags/v$pkgver.tar.gz")
-sha256sums=('093b2adc2c67632c7e27ac3e1eb6a490f1aeeec11d3bfb463739fb3f9b120233')
+sha256sums=('f8ae30889029e21b4e51c1609fdde32365039aee7151257adeec61fb39001d54')
 
 prepare() {
   cd "$pkgname-$pkgver"
