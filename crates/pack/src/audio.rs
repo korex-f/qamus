@@ -31,13 +31,7 @@ pub struct Cand {
 /// over-long path.
 pub fn rel_path(url: &str) -> Option<String> {
     let rel = url.strip_prefix(BASE)?;
-    let bad = rel.is_empty()
-        || rel.len() > MAX_PATH
-        || rel.starts_with('/')
-        || rel.contains("..")
-        || rel.contains(['?', '#', '\\'])
-        || rel.chars().any(|c| c.is_control() || c.is_whitespace());
-    (!bad).then(|| rel.to_owned())
+    (rel.len() <= MAX_PATH && qamus_core::audio::valid_rel_path(rel)).then(|| rel.to_owned())
 }
 
 /// English accent of a recording: from the tags, else from the Commons file

@@ -6,6 +6,21 @@
 //! touch it.
 
 use std::io::{Read, Write};
+
+/// Whether `rel` is an acceptable path under the Commons upload base: not
+/// empty or absolute, at most 300 bytes, no `.`/`..`/empty segment (also
+/// percent-encoded), no query, fragment, backslash, whitespace or control
+/// characters. A `..` inside a file name ("etc..wav") is fine.
+pub fn valid_rel_path(rel: &str) -> bool {
+    !rel.is_empty()
+        && rel.len() <= 300
+        && !rel.contains(['?', '#', '\\'])
+        && !rel.chars().any(|c| c.is_control() || c.is_whitespace())
+        && rel.split('/').all(|seg| {
+            let seg = seg.to_ascii_lowercase().replace("%2e", ".");
+            !seg.is_empty() && seg != "." && seg != ".."
+        })
+}
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
@@ -125,11 +140,7 @@ fn checked_rel(url: &str) -> Result<&str, Error> {
             "only https://{HOST}/wikipedia/commons/ is allowed"
         )));
     };
-    if rel.is_empty()
-        || rel.contains("..")
-        || rel.contains(['?', '#', '\\'])
-        || rel.chars().any(|c| c.is_control() || c.is_whitespace())
-    {
+    if !valid_rel_path(rel) {
         return Err(refuse("unexpected characters in the path"));
     }
     Ok(rel)
@@ -246,6 +257,32 @@ pub type Chosen = (String, LangCode, Audio);
 mod tests {
     use std::cell::RefCell;
     use std::io::Cursor;
+
+    #[test]
+    fn rel_path_segments() {
+        assert!(valid_rel_path("1/1f/En-uk-dictionary.ogg"));
+        // ".." inside a file name is fine (Lingua Libre "etc..wav").
+        assert!(valid_rel_path(
+            "transcoded/a/ab/LL-Q150_(fra)-X-etc..wav/LL-Q150_(fra)-X-etc..wav.ogg"
+        ));
+        for bad in [
+            "",
+            "/a.ogg",
+            "../a.ogg",
+            "a/../b.ogg",
+            "a/./b.ogg",
+            "a//b.ogg",
+            "a/%2e%2E/b.ogg",
+            "a/b.ogg?x=1",
+            "a/b.ogg#f",
+            "a\\b.ogg",
+            "a/b c.ogg",
+            "a/b\u{7}.ogg",
+        ] {
+            assert!(!valid_rel_path(bad), "{bad:?}");
+        }
+        assert!(!valid_rel_path(&"a".repeat(301)));
+    }
 
     use super::*;
 

@@ -52,14 +52,7 @@ impl Audio {
     /// relative path (empty, absolute, containing `..`, `?`, `#`, a
     /// backslash, whitespace or control characters).
     pub fn new(file: String, ogg: &str, mp3: &str, accents: Vec<String>) -> Option<Audio> {
-        let ok = |p: &str| {
-            !p.is_empty()
-                && p.len() <= 300
-                && !p.starts_with('/')
-                && !p.contains("..")
-                && !p.contains(['?', '#', '\\'])
-                && !p.chars().any(|c| c.is_control() || c.is_whitespace())
-        };
+        let ok = crate::audio::valid_rel_path;
         if !ok(ogg) || !ok(mp3) || file.is_empty() {
             return None;
         }
