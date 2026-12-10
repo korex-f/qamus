@@ -18,8 +18,10 @@ use crate::model::{JSON_SCHEMA_VERSION, LangCode, MatchKind};
 use crate::normalize::{bounded_distance, clean_query, search_key};
 use crate::paths;
 
-#[cfg(test)]
-pub(crate) mod testpack;
+/// A tiny hand-built pack ("run", "courir", "course") for tests; public
+/// with the `test-util` feature so front-ends can test against it.
+#[cfg(any(test, feature = "test-util"))]
+pub mod testpack;
 #[cfg(test)]
 mod tests;
 

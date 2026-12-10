@@ -12,7 +12,7 @@ pub(crate) fn connection() -> Connection {
     conn
 }
 
-pub(crate) fn pack() -> Pack {
+pub fn pack() -> Pack {
     Pack::from_connection(connection()).unwrap()
 }
 

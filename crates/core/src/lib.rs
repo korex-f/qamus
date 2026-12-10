@@ -17,6 +17,7 @@
 pub mod cache;
 pub mod dictionary;
 pub mod entry;
+pub mod history;
 pub mod html;
 pub mod install;
 pub mod labels;

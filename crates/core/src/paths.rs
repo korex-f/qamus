@@ -19,6 +19,17 @@ pub fn data_dir() -> Option<PathBuf> {
     xdg_dir("XDG_DATA_HOME", ".local/share").map(|d| d.join(APP))
 }
 
+/// `$XDG_STATE_HOME/qamus`, falling back to `~/.local/state/qamus`.
+/// Per the spec, a relative `XDG_STATE_HOME` is ignored.
+pub fn state_dir() -> Option<PathBuf> {
+    xdg_dir("XDG_STATE_HOME", ".local/state").map(|d| d.join(APP))
+}
+
+/// Default lookup-history file: `<state_dir>/history.json`.
+pub fn history_file() -> Option<PathBuf> {
+    state_dir().map(|d| d.join("history.json"))
+}
+
 /// Default cache database location.
 pub fn cache_db() -> Option<PathBuf> {
     cache_dir().map(|d| d.join("cache.sqlite3"))

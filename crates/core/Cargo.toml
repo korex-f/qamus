@@ -19,6 +19,10 @@ unicode-normalization.workspace = true
 ruzstd.workspace = true
 sha2.workspace = true
 
+[features]
+# Exposes `pack::testpack` (an in-memory fixture pack) to other crates' tests.
+test-util = []
+
 [lints]
 workspace = true
 
