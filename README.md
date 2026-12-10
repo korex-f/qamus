@@ -124,6 +124,7 @@ Without a pack, `qamus <word>` still shows definitions fetched from Wiktionary (
 | `--refresh` | Ignore the online cache and refetch (online definitions only) |
 | `--offline` | Never use the network: packs only, an unknown word is not found (also env `QAMUS_OFFLINE=1`) |
 | `qamus --stdin`, `qamus suggest --stdin` | Read the word or prefix from standard input (first line, at most 4096 bytes) so it never appears in the process arguments; all other flags work as usual |
+| `qamus tui` (or bare `qamus` on a terminal) | Full-screen dictionary: live suggestions, entries, recent words (offline packs only; `--no-history` turns the history off). Keys below |
 | `qamus suggest <prefix>` | Prefix completions from the installed packs, `word<TAB>lang` per line (`--limit N`, `-l <code>`, `--json`) |
 | `--about` | Version, licences, installed data, credits and paths |
 | `qamus data install\|list\|remove` | Manage data packs (`list` takes `--json`) |
@@ -132,6 +133,24 @@ Without a pack, `qamus <word>` still shows definitions fetched from Wiktionary (
 Inflected forms are found too (`qamus ran --fr` gives the entry for "run"), and accents are optional (`eleve` finds `élève`). A word that exists in both languages, such as `course`, shows one block per language.
 
 On a terminal, long output goes through `$PAGER` (default `less -FRX`, which exits at once when the text fits one screen). Colour follows `NO_COLOR` and `--color`. Piped output is plain text and is never paged.
+
+## Terminal UI
+
+`qamus tui`, or `qamus` with no arguments when stdin and stdout are terminals (piped, bare `qamus` still prints the help), opens a keyboard-driven dictionary: a search line on top, suggestions on the left as you type (your recent words when the line is empty), and the entry on the right, drawn like the framed CLI output. It reads the installed data pack only, so typing never waits on the network; without a pack it tells you to run `qamus data install en-fr`. Colours are the terminal's 16 ANSI colours and `NO_COLOR` is respected. Words you look at for a second, or open with Enter, are remembered in `$XDG_STATE_HOME/qamus/history.json` (default `~/.local/state/qamus/`, at most 100 words; `--no-history` disables it). A history file qamus cannot parse is never overwritten.
+
+| Key | Action |
+|---|---|
+| type, Backspace, Delete, Left, Right, Home, End | Edit the search line (Ctrl+U clears it, Ctrl+W deletes a word) |
+| Up, Down, Ctrl+P, Ctrl+N | Move the selection (entry updates after a short pause) |
+| Tab, Shift+Tab | Cycle the view: Overview, translation into the other language, Definition |
+| Enter | Open the entry: focus it and remember the word |
+| PageUp, PageDown | Scroll the entry; with the entry focused also j, k, Up, Down, g, G, Space |
+| Esc | Entry back to the search; clear the search; quit when it is empty |
+| Ctrl+Delete (or Ctrl+X) | Forget the selected Recent word |
+| ? or F1 | Help (`?` types a character while a query is open) |
+| Ctrl+C, Ctrl+Q | Quit |
+
+The TUI is the default-on cargo feature `tui` (ratatui); `cargo build --no-default-features` builds a CLI without it.
 
 ## Omarchy overlay
 

@@ -2,14 +2,15 @@
 
 qamus is an English↔French contextual bilingual dictionary for Linux, written in Rust. Entries follow the Oxford-Hachette layout (EN→FR and FR→EN), and `qamus run` gives a Spotlight-like overview. Data comes mainly from an offline `en-fr` data pack built from Kaikki (wiktextract) and Tatoeba. The Wiktionary REST API is an online fallback for definitions only. It ships as distro packages (AUR first). Desktop integrations (Omarchy, Hyprland, Walker) are optional add-ons. See ROADMAP.md for the plan.
 
-Status markers: "(planned, step N)" refers to the execution-order steps in ROADMAP.md ("Now"). Anything without a marker exists in the repo today. Today that means the language-agnostic core, the pack schema and reader, the Kaikki importer (`qamus-pack build`), pack install (`qamus data`), the CLI over packs with the REST definition fallback (`qamus <word>`), `qamus cache`, the pack build script and workflow, and the README; steps 0 to 7 are done. The `packs` release is published (first build 2026-12-08, by the `build-pack.yml` workflow).
+Status markers: "(planned, step N)" refers to the execution-order steps in ROADMAP.md ("Now"). Anything without a marker exists in the repo today. Today that means the language-agnostic core, the pack schema and reader, the Kaikki importer (`qamus-pack build`), pack install (`qamus data`), the CLI over packs with the REST definition fallback (`qamus <word>`), `qamus cache`, the pack build script and workflow, the README, and the TUI (`qamus tui`); steps 0 to 7 are done. The `packs` release is published (first build 2026-12-08, by the `build-pack.yml` workflow).
 
 ## Overview and architecture
 
 ```
 crates/core   qamus-core (lib)  models, pack reader (SQLite), entry/overview assembly,
                                 REST fallback source, normalization, pack install
-crates/cli    qamus (bin)       argument parsing and rendering only (OH layout, bat-style frame, overview cards, pager)
+crates/cli    qamus (bin)       argument parsing and rendering only (OH layout, bat-style frame, overview cards, pager,
+                                full-screen TUI in tui/ behind the default-on `tui` feature)
 crates/pack   qamus-pack (bin)  streaming Kaikki + Tatoeba importer that builds the en-fr pack
                                 (Kaikki: step 3; Tatoeba: step 4). NOT shipped to users.
 packaging/aur/<pkg>/            PKGBUILDs (qamus now; -bin, -gtk, -omarchy later)
@@ -22,6 +23,7 @@ packaging/aur/<pkg>/            PKGBUILDs (qamus now; -bin, -gtk, -omarchy later
 Where data lives:
 - Packs: `$XDG_DATA_HOME/qamus/packs/<name>.sqlite` (default `~/.local/share/qamus/packs/`). These are data, not cache.
 - macOS uses the same XDG-style paths (`~/.local/share/qamus`, `~/.cache/qamus`), not `~/Library`; there is no OS-specific path code.
+- History: `$XDG_STATE_HOME/qamus/history.json` (default `~/.local/state/qamus/`), written by the TUI through `qamus_core::history`.
 - REST cache: `$XDG_CACHE_HOME/qamus/cache.sqlite3` (default `~/.cache/qamus/`). Definitions only, with a TTL: one `rest_cache(source, title, status, fetched_at, entries JSON)` row per title (`crates/core/migrations/cache/0001_init.sql`). The key's `source` is `Source::cache_key()` (`wiktionary:en,fr`), so the set of languages read is part of it. `paths::data_dir()` gives the data root for packs.
 
 Data flow for a query:
@@ -278,6 +280,18 @@ Command: `qamus-pack build --en <file> --fr <file> --out <pack.sqlite> [--name e
   - Only the 16 ANSI colours are used (no truecolor), so terminal themes apply.
 - **Width and wrapping.** `out::terminal_width()` is decided before paging, from the real terminal (`terminal_size`, stdout) when stdout is a TTY, else `$COLUMNS`, else 80, clamped to 40..120 (`out::resolve_width`, pure). Text wraps to the content width with hanging indents (sense continuation under its text, examples under the text after `▸ `); `wrap::wrap` breaks only at spaces (a word wider than the line is split) and measures with `unicode-width` (combining marks 0, wide characters 2). Both `unicode-width` and `terminal_size` are tiny and add no unsafe to our code.
 - `qamus --about`: version, code licence, each installed pack's version, licence and attribution (from `pack_meta`), the Kaikki citation, the Tatoeba note and the data paths.
+
+## TUI (`crates/cli/src/tui/`, feature `tui`)
+
+`qamus tui`, and bare `qamus` when **both stdin and stdout are terminals** (`bare_action`, unit-tested; otherwise bare `qamus` prints the help and exits 2 as before). `--no-history` disables history. The `tui` cargo feature is on by default; `--no-default-features` builds a CLI without ratatui (the subcommand is then absent). Dependency: `ratatui` 0.29 with `default-features = false, features = ["crossterm"]` (0.30 needs rustc 1.88, above the 1.85 MSRV; crossterm is used through `ratatui::crossterm`, no direct dep). Release size: 8.60 MB without it, 8.95 MB with it (+4%).
+
+- **Offline only.** `Dictionary::new(Cache::open_in_memory(), [])` with the installed packs and `.offline(true)`: no network and no touching of the REST cache. With no pack installed the screen is a centered notice about `qamus data install en-fr` (Esc/Ctrl+C quit).
+- **Layers.** `app.rs` is the pure state machine: `App::handle_key(KeyEvent, Time) -> Action` and `App::tick(Time)`; time (`Time{at: Instant, unix_ms}`) is passed in, so tests inject a clock and need no terminal. `view.rs` draws an `&mut App` into a ratatui `Frame` (it stores the pane height, page size and max scroll back in the app). `mod.rs` owns the terminal (`ratatui::init/restore`, panic hook included), the event loop (poll until the next deadline, batch pending events into one redraw) and history saving. Lookups use only core (`suggest`, `overview`, `bilingual`, `definition`); no lookup logic is in the TUI.
+- **Behaviour.** The list shows `Dictionary::suggest` (limit 30; fuzzy items dim, title "Did you mean" when all are fuzzy) or, with an empty query, the Recent history. The selected item loads in the current view (Overview, bilingual into the first pack language that differs from the item's language, or Definition), restricted to the item's language; moving the selection or typing loads it after an 80 ms debounce, a view change or Enter loads at once. The pane title is the mode ("English → French"). A word with no entry in a view shows "Not found" with the reason. Minimum size is 50x12, else a "Terminal too small" notice. `?` opens help only when the query is empty or the entry is focused (otherwise it is a character); F1 always.
+- **Keys.** See the README table. Ctrl+Delete removes a Recent word (Ctrl+X as a fallback for terminals that do not report it). Mouse is not captured.
+- **Renderer model (shared with the CLI).** The framed layout builds a `render::Doc` (`frame.rs`): `Row::{Rule, Text{gutter, line}, Gap, Footer}` with `Line = Vec<Piece{text, anstyle::Style}>`, already wrapped for a width and gutter. `Doc::to_ansi` draws the bat-style frame (CLI output is byte-identical to before the split); the TUI's `view::doc_lines` turns the same rows into ratatui lines: the gutter (POS letters, sense numbers, `def`/`syn`/`→fr` labels) stays a 5-column left column, `┼` rules become dim horizontal lines, the top and bottom rules are dropped (the pane border replaces them), anstyle effects and the 16 ANSI colours map to ratatui modifiers and colours. No ANSI string is ever parsed back. With `NO_COLOR` (or `--color never`) only bold/dim/italic/underline are kept, and selection uses reverse video.
+- **History** (`qamus_core::history`, shared with the future GTK app). `History` is a pure value (`record` dedupes by `(word, lang)`, moves to top, caps at 100; `remove`, `clear`, `parse`, `to_json`); `HistoryStore` reads and writes the file atomically (temp file plus rename). File: `$XDG_STATE_HOME/qamus/history.json` (default `~/.local/state/qamus/`, `paths::history_file`), `{"version":1,"entries":[{"word","lang","at"}]}`, `at` in unix ms, newest first. Read validation: file at most 64 KB, at most 100 entries, word at most 64 chars without control characters, lang `^[a-z]{2,3}$`; invalid entries are dropped. A file that is missing is empty history; one that exists but cannot be parsed (bad JSON, wrong version, too large, not UTF-8) is an error: the TUI shows it once in the footer, runs with recording off, and never writes the file. Recording rule: an entry shown for at least 1 s, or opened with Enter; not-found views are never recorded.
+- **Tests.** `tui/tests.rs`: state machine (editing, selection, mode cycling, focus, scrolling, quit, help, history rules with an injected clock) and `TestBackend` renders over the core fixture pack, exposed with `qamus-core`'s `test-util` feature (`pack::testpack::pack()`, a dev-dependency of the CLI).
 
 ## Releases
 
