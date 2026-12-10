@@ -122,6 +122,7 @@ Without a pack, `qamus <word>` still shows definitions fetched from Wiktionary (
 | `--color auto\|always\|never` | Colour control |
 | `--style auto\|full\|plain` | `full` draws a bat-style frame, `plain` is unframed text for scripts; `auto` frames on a terminal (env `QAMUS_STYLE`) |
 | `--refresh` | Ignore the online cache and refetch (online definitions only) |
+| `--say [--accent BrE\|AmE\|...]` | Play the word's pronunciation (a Wikimedia Commons recording, downloaded on demand and cached in `$XDG_CACHE_HOME/qamus/audio/`; needs `pw-play`, `paplay`, `mpv`, `ffplay` or `afplay`). Prints the file and its Commons page (licence) on stderr; needs a data pack that includes audio |
 | `--offline` | Never use the network: packs only, an unknown word is not found (also env `QAMUS_OFFLINE=1`) |
 | `qamus --stdin`, `qamus suggest --stdin` | Read the word or prefix from standard input (first line, at most 4096 bytes) so it never appears in the process arguments; all other flags work as usual |
 | `qamus tui` (or bare `qamus` on a terminal) | Full-screen dictionary: live suggestions, entries, recent words (offline packs only; `--no-history` turns the history off). Keys below |
@@ -146,6 +147,7 @@ On a terminal, long output goes through `$PAGER` (default `less -FRX`, which exi
 | Enter | Open the entry: focus it and remember the word |
 | PageUp, PageDown | Scroll the entry; with the entry focused also j, k, Up, Down, g, G, Space |
 | Esc | Entry back to the search; clear the search; quit when it is empty |
+| Ctrl+S | Play the pronunciation (when the title shows ♪) |
 | Ctrl+Delete (or Ctrl+X) | Forget the selected Recent word |
 | ? or F1 | Help (`?` types a character while a query is open) |
 | Ctrl+C, Ctrl+Q | Quit |
