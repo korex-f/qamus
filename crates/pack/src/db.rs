@@ -1,11 +1,14 @@
 //! SQLite writer: the pack schema plus batched inserts.
 
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
 use std::path::Path;
 
 use anyhow::{Context, Result};
 use rusqlite::{Connection, params};
+
+use crate::audio;
+use crate::kaikki::Sound;
 
 /// Commit every this many input lines.
 pub const COMMIT_EVERY: usize = 5_000;
@@ -53,6 +56,8 @@ pub struct NewExample<'a> {
 pub struct Db {
     pub conn: Connection,
     heads: RefCell<HashMap<(&'static str, String), Head>>,
+    /// Recordings dropped for a bad URL (see `audio::rel_path`).
+    pub audio_rejected: Cell<u64>,
 }
 
 fn json_or_null(v: &[String]) -> Option<String> {
@@ -82,6 +87,7 @@ impl Db {
         Ok(Db {
             conn,
             heads: RefCell::new(HashMap::new()),
+            audio_rejected: Cell::new(0),
         })
     }
 
@@ -213,6 +219,91 @@ impl Db {
         Ok(())
     }
 
+    /// Record the recordings of one Kaikki line as candidates of the headword
+    /// (a file seen again for the same headword is ignored). `select_audio`
+    /// reduces them at the end.
+    pub fn audio(&self, headword_id: i64, lang: &str, sounds: &[Sound]) -> Result<()> {
+        let (cands, rejected) = audio::candidates(lang, sounds);
+        self.audio_rejected
+            .set(self.audio_rejected.get() + rejected);
+        let mut stmt = self.conn.prepare_cached(
+            "INSERT OR IGNORE INTO audio (headword_id, ord, file, ogg, mp3, accents) \
+             VALUES (?1, 0, ?2, ?3, ?4, ?5)",
+        )?;
+        for c in cands {
+            stmt.execute(params![
+                headword_id,
+                c.file,
+                c.ogg,
+                c.mp3,
+                json_or_null(&c.accents)
+            ])?;
+        }
+        Ok(())
+    }
+
+    /// Reduce each headword's candidates to `audio::select` and number them
+    /// (`ord`). Returns the rows kept. Run after slimming.
+    pub fn select_audio(&self) -> Result<i64> {
+        let mut keep: Vec<(i64, i64)> = Vec::new(); // (id, ord)
+        let mut drop: Vec<i64> = Vec::new();
+        {
+            let mut stmt = self.conn.prepare(
+                "SELECT a.id, a.headword_id, h.lang, a.file, a.ogg, a.mp3, a.accents \
+                 FROM audio a JOIN headwords h ON h.id = a.headword_id ORDER BY a.headword_id, a.id",
+            )?;
+            let mut rows = stmt.query([])?;
+            let mut group: Vec<(i64, audio::Cand)> = Vec::new();
+            let mut current: Option<(i64, String)> = None;
+            let mut flush = |group: &mut Vec<(i64, audio::Cand)>, lang: &str| {
+                let all = std::mem::take(group);
+                let chosen = audio::select(lang, all.iter().map(|(_, c)| c.clone()).collect());
+                for (id, c) in &all {
+                    match chosen.iter().position(|k| k.file == c.file) {
+                        Some(ord) => keep.push((*id, ord as i64)),
+                        None => drop.push(*id),
+                    }
+                }
+            };
+            while let Some(r) = rows.next()? {
+                let hid: i64 = r.get(1)?;
+                let lang: String = r.get(2)?;
+                if current.as_ref().is_some_and(|(h, _)| *h != hid)
+                    && let Some((_, l)) = current.take()
+                {
+                    flush(&mut group, &l);
+                }
+                current = Some((hid, lang));
+                let accents: Option<String> = r.get(6)?;
+                group.push((
+                    r.get(0)?,
+                    audio::Cand {
+                        file: r.get(3)?,
+                        ogg: r.get(4)?,
+                        mp3: r.get(5)?,
+                        accents: accents
+                            .and_then(|a| serde_json::from_str(&a).ok())
+                            .unwrap_or_default(),
+                    },
+                ));
+            }
+            if let Some((_, l)) = current {
+                flush(&mut group, &l);
+            }
+        }
+        let mut del = self.conn.prepare("DELETE FROM audio WHERE id = ?1")?;
+        for id in &drop {
+            del.execute([id])?;
+        }
+        let mut upd = self
+            .conn
+            .prepare("UPDATE audio SET ord = ?2 WHERE id = ?1")?;
+        for (id, ord) in &keep {
+            upd.execute(params![id, ord])?;
+        }
+        Ok(keep.len() as i64)
+    }
+
     pub fn synonym(&self, section_id: i64, sense_id: Option<i64>, word: &str) -> Result<()> {
         self.conn
             .prepare_cached("INSERT INTO synonyms (section_id, sense_id, word) VALUES (?1,?2,?3)")?
@@ -297,6 +388,10 @@ impl Db {
                 "DELETE FROM senses WHERE id IN (SELECT id FROM dead_sense)",
             ),
             (
+                "audio",
+                "DELETE FROM audio WHERE headword_id IN (SELECT id FROM dead_hw)",
+            ),
+            (
                 "form_index",
                 "DELETE FROM form_index NOT INDEXED WHERE headword_id IN (SELECT id FROM dead_hw)",
             ),
@@ -331,7 +426,8 @@ impl Db {
             + (SELECT COUNT(*) FROM examples WHERE section_id IS NOT NULL AND section_id NOT IN (SELECT id FROM pos_sections))
             + (SELECT COUNT(*) FROM examples WHERE sense_id IS NOT NULL AND sense_id NOT IN (SELECT id FROM senses))
             + (SELECT COUNT(*) FROM examples WHERE translation_id IS NOT NULL AND translation_id NOT IN (SELECT id FROM translations))
-            + (SELECT COUNT(*) FROM synonyms WHERE section_id NOT IN (SELECT id FROM pos_sections))")?;
+            + (SELECT COUNT(*) FROM synonyms WHERE section_id NOT IN (SELECT id FROM pos_sections))
+            + (SELECT COUNT(*) FROM audio WHERE headword_id NOT IN (SELECT id FROM headwords))")?;
         anyhow::ensure!(
             dangling == 0,
             "slimming left {dangling} dangling references"

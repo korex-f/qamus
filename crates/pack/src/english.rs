@@ -65,6 +65,7 @@ pub fn process(db: &Db, e: &Entry, ctx: &Ctx<'_>) -> Result<()> {
     let (first_hid, _) = db.head_for_section("en", &e.word)?;
     // head_for_section consumed one ordinal for the first section.
     let forms = serde_json::to_string(&index_and_display_forms(db, first_hid, e)?)?;
+    db.audio(first_hid, "en", &e.sounds)?;
 
     let mut secs: Vec<Sec> = Vec::new();
     let mut plan_of = vec![0usize; e.senses.len()];

@@ -1,5 +1,5 @@
 //! Lean serde models of the Kaikki (wiktextract) fields the importer reads.
-//! Unknown fields (etymology, categories, descendants, audio, ...) are
+//! Unknown fields (etymology, categories, descendants, ...) are
 //! skipped by serde and never materialized. `null` counts as absent.
 
 use serde::{Deserialize, Deserializer};
@@ -73,6 +73,10 @@ pub struct Form {
 #[serde(default)]
 pub struct Sound {
     pub ipa: Option<String>,
+    /// Commons file name of a recording (separate objects from the IPA ones).
+    pub audio: Option<String>,
+    pub ogg_url: Option<String>,
+    pub mp3_url: Option<String>,
     #[serde(deserialize_with = "nd")]
     pub tags: Vec<String>,
 }

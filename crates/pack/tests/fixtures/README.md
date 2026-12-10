@@ -11,6 +11,10 @@ Trimmed copies of real Kaikki (wiktextract) lines, dump enwiktionary 2026-10-01.
 
 - `en.jsonl`, final line: **"plinth"**, a hand-written noun with one plural form and no translations. It checks that slim builds (the default) drop headwords without translation rows and that `--full` keeps them.
 
+- `en.jsonl`, "plinth": also carries one hand-written `sounds[]` audio object (`En-us-plinth.ogg`, URLs built like the real ones) so that slimming can be shown to delete audio rows of dropped headwords.
+
+Audio: "dictionary" (English noun, appended, trimmed from the real big-file line: IPA objects plus two real recordings, `En-uk-dictionary.ogg` tagged Received-Pronunciation and `En-us-dictionary.ogg` tagged California) and "gratis" (French adverb, appended, four real Lingua Libre recordings tagged France) come from the 2026-10 dump. They cover accent mapping by tag and by file-name prefix, and the French cap of 3.
+
 Everything else is real.
 
 ## Per-word pages vs the big file (French)

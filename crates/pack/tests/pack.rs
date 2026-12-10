@@ -610,3 +610,72 @@ fn slim_drops_untranslated_headwords_and_full_keeps_them() {
         0
     );
 }
+
+#[test]
+fn audio_is_imported_capped_and_exposed_by_the_reader() {
+    let b = built("audio", true);
+    // English: one file per mapped accent, BrE first (tag), AmE by file-name prefix.
+    let e = b
+        .pack
+        .definition(&hit(&b.pack, "dictionary", "en"))
+        .unwrap();
+    let files: Vec<_> = e.audio.iter().map(|a| a.file.as_str()).collect();
+    assert_eq!(files, ["En-uk-dictionary.ogg", "En-us-dictionary.ogg"]);
+    assert_eq!(e.audio[0].accents, ["BrE"]);
+    assert_eq!(e.audio[1].accents, ["AmE"], "California tag, En-us- prefix");
+    assert_eq!(
+        e.audio[0].ogg_url,
+        "https://upload.wikimedia.org/wikipedia/commons/1/1f/En-uk-dictionary.ogg"
+    );
+    // The entry JSON and bilingual entry carry it too.
+    let bi = b
+        .pack
+        .bilingual(&hit(&b.pack, "dictionary", "en"), &lang("fr"))
+        .unwrap()
+        .unwrap();
+    assert_eq!(bi.audio.len(), 2);
+    // French: four France-tagged files, capped at three, in order.
+    let g = b.pack.definition(&hit(&b.pack, "gratis", "fr")).unwrap();
+    assert_eq!(g.audio.len(), 3);
+    assert_eq!(g.audio[0].file, "LL-Q150 (fra)-Lyokoï-gratis.wav");
+    assert_eq!(g.audio[0].accents, ["France", "Lyon"]);
+    assert_eq!(count(&b.path, "SELECT COUNT(*) FROM audio"), 6);
+    assert!(b.stats.tables.iter().any(|(t, n)| t == "audio" && *n == 6));
+    // Headwords without recordings have none.
+    assert!(
+        b.pack
+            .definition(&hit(&b.pack, "run", "en"))
+            .unwrap()
+            .audio
+            .is_empty()
+    );
+}
+
+#[test]
+fn slim_removes_audio_rows_of_dropped_headwords() {
+    let full = built_full("audio-full", true, None, true);
+    let q = "SELECT COUNT(*) FROM audio a JOIN headwords h ON h.id = a.headword_id WHERE h.word = 'plinth'";
+    assert_eq!(count(&full.path, q), 1);
+    let slim = built_full("audio-slim", true, None, false);
+    assert_eq!(count(&slim.path, q), 0);
+    assert_eq!(
+        count(&slim.path, "SELECT COUNT(*) FROM audio"),
+        5,
+        "kept headwords keep their recordings (dictionary 2, gratis 3)"
+    );
+    assert_eq!(
+        count(
+            &slim.path,
+            "SELECT COUNT(*) FROM audio WHERE headword_id NOT IN (SELECT id FROM headwords)"
+        ),
+        0
+    );
+}
+
+#[test]
+fn built_pack_keeps_the_v1_schema_markers() {
+    // Old clients check user_version and pack_meta.schema only.
+    let b = built("audio-compat", true);
+    assert_eq!(count(&b.path, "PRAGMA user_version"), 1);
+    assert_eq!(b.pack.meta()["schema"], "1");
+}

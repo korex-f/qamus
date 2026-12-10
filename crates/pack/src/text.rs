@@ -716,6 +716,7 @@ mod tests {
         let sound = |ipa: &str, tags: &[&str]| Sound {
             ipa: Some(ipa.into()),
             tags: s(tags),
+            ..Sound::default()
         };
         assert_eq!(accent_of("Received-Pronunciation"), Some("BrE"));
         assert_eq!(accent_of("US"), Some("AmE"));

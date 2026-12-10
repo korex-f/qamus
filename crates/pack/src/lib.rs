@@ -2,6 +2,7 @@
 //! A maintainer tool; it is not part of the `qamus` CLI. See AGENTS.md
 //! ("Importer") for the algorithms.
 
+pub mod audio;
 pub mod common;
 pub mod db;
 pub mod english;
@@ -66,6 +67,8 @@ pub struct Stats {
     pub origins: Vec<(String, i64)>,
     pub stub_forms_resolved: usize,
     pub slimmed: Option<db::SlimStats>,
+    /// Recordings dropped for a URL outside upload.wikimedia.org/wikipedia/commons/.
+    pub audio_rejected: u64,
     pub tatoeba: Option<tatoeba::TatoebaStats>,
     pub elapsed_secs: f64,
     pub bytes_in: u64,
@@ -104,6 +107,13 @@ impl std::fmt::Display for Stats {
         )?;
         if let Some(t) = &self.tatoeba {
             write!(f, "{t}")?;
+        }
+        if self.audio_rejected > 0 {
+            writeln!(
+                f,
+                "audio entries rejected (bad URL): {}",
+                self.audio_rejected
+            )?;
         }
         if let Some(s) = &self.slimmed {
             writeln!(
@@ -268,6 +278,10 @@ pub fn build(opts: &BuildOptions) -> Result<Stats> {
         stats.slimmed = Some(db.slim()?);
     }
 
+    // Recordings: reduce each headword's candidates (after slimming, so only
+    // kept headwords are processed).
+    db.select_audio()?;
+
     // Metadata.
     for l in [("en", "English", "English"), ("fr", "French", "Français")] {
         db.conn.execute(
@@ -307,6 +321,7 @@ pub fn build(opts: &BuildOptions) -> Result<Stats> {
         "translations",
         "examples",
         "synonyms",
+        "audio",
     ] {
         stats.tables.push((t.to_owned(), db.count(t)?));
     }
@@ -316,11 +331,13 @@ pub fn build(opts: &BuildOptions) -> Result<Stats> {
         .query_map([], |r| Ok((r.get(0)?, r.get(1)?)))?
         .collect::<Result<_, _>>()?;
 
+    let audio_rejected = db.audio_rejected.get();
     db.conn.execute_batch("COMMIT")?;
     db.conn.execute_batch("ANALYZE")?;
     db.conn.execute_batch("VACUUM")?;
     drop(db);
 
+    stats.audio_rejected = audio_rejected;
     stats.bytes_in = stats.inputs.iter().map(|i| i.bytes).sum();
     stats.bytes_out = std::fs::metadata(&opts.out)?.len();
     stats.elapsed_secs = started.elapsed().as_secs_f64();

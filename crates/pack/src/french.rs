@@ -39,6 +39,7 @@ pub fn process(db: &Db, e: &Entry, rev: &mut ReverseIndex) -> Result<()> {
         pos_label(&e.pos)
     };
 
+    db.audio(hid, "fr", &e.sounds)?;
     let forms = index_and_display_forms(db, hid, e)?;
     let section = db.section(
         hid,
