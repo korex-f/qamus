@@ -1,6 +1,6 @@
 pkgbase = qamus
 	pkgdesc = English↔French bilingual dictionary for the terminal (offline data)
-	pkgver = 0.1.6
+	pkgver = 0.1.7
 	pkgrel = 1
 	url = https://github.com/korex-f/qamus
 	arch = x86_64
@@ -10,7 +10,7 @@ pkgbase = qamus
 	depends = libgcc
 	depends = glibc
 	options = !lto
-	source = qamus-0.1.6.tar.gz::https://github.com/korex-f/qamus/archive/refs/tags/v0.1.6.tar.gz
-	sha256sums = f8ae30889029e21b4e51c1609fdde32365039aee7151257adeec61fb39001d54
+	source = qamus-0.1.7.tar.gz::https://github.com/korex-f/qamus/archive/refs/tags/v0.1.7.tar.gz
+	sha256sums = 67d2a619be5d13f3a56f7a81acfeaf656ccc5b1598b5aa681281bc280a9ac986
 
 pkgname = qamus
