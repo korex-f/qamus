@@ -28,12 +28,15 @@ Scope: an English↔French contextual bilingual dictionary (Oxford-Hachette styl
 - Nix flake (`nix run github:korex-f/qamus`), checked by `.github/workflows/nix.yml`.
 - Omarchy shell plugin, now its own repo: https://github.com/korex-f/qamus-shell (plugin id `io.github.korex-f.qamus`): an overlay with suggestions and an offline preview, a "look up selected text" key, a copy-a-word card under the pointer, and a Recent list (history). It talks to qamus only through `qamus suggest` and `qamus <word> --offline --json`, so that JSON contract must stay stable. Omarchy 4 replaced Walker, so no Walker/Elephant provider is planned.
 
+## Done since v0.1.4
+- v0.1.5: "did you mean" (fuzzy suggestions and not-found hints). v0.1.6: `--stdin` for `lookup` and `suggest`.
+- qamus-shell listed on the Omarchy marketplace (approved and verified 2026-12-10).
+- `qamus tui` (or bare `qamus` in a terminal): a full-screen offline dictionary with live suggestions, overview / bilingual / definition views and a shared history file (`$XDG_STATE_HOME/qamus/history.json`, `qamus_core::history`).
+
 ## Next (in order)
-1. **Omarchy marketplace submission** of qamus-shell (owner approves the issue text first; main of qamus-shell is frozen while it is reviewed).
-2. **TUI** (ratatui): `qamus tui` (or bare `qamus`), with search, results and history panes. History and favourites tables are shared later with the GTK app (and could replace the plugin's own history file).
-3. **Pronunciation audio.** Kaikki `sounds[]` carries Wikimedia Commons audio files (`ogg_url`/`mp3_url`, with accent tags) that the importer drops today. Store the file names per section (new pack migration, schema 2), expose them in the JSON (`pronunciations[].audio`, additive), add `qamus <word> --say [--accent BrE|AmE]` (downloads on demand from upload.wikimedia.org with the qamus User-Agent, cached in `$XDG_CACHE_HOME/qamus/audio/`, played with an available player such as `mpv`/`pw-play`), and a play key in the qamus-shell overlay. Licence: each file has its own Commons licence (mostly CC BY-SA / CC0), so keep the file name and credit the Commons page.
-4. **GTK4 app** (`qamus-gtk`, `crates/gtk`, gtk4-rs / relm4) reading the same pack. Native bidi. AUR package, desktop file, icon and AppStream metadata.
-5. **Flathub** for the GTK app.
+1. **Pronunciation audio.** Kaikki `sounds[]` carries Wikimedia Commons audio files (`ogg_url`/`mp3_url`, with accent tags) that the importer drops today. Store the file names per section (new pack migration, schema 2), expose them in the JSON (`pronunciations[].audio`, additive), add `qamus <word> --say [--accent BrE|AmE]` (downloads on demand from upload.wikimedia.org with the qamus User-Agent, cached in `$XDG_CACHE_HOME/qamus/audio/`, played with an available player such as `mpv`/`pw-play`), and a play key in the qamus-shell overlay. Licence: each file has its own Commons licence (mostly CC BY-SA / CC0), so keep the file name and credit the Commons page.
+2. **GTK4 app** (`qamus-gtk`, `crates/gtk`, gtk4-rs / relm4) reading the same pack. Native bidi. AUR package, desktop file, icon and AppStream metadata.
+3. **Flathub** for the GTK app.
 
 ## On hold
 - **AUR:** `qamus` (the v0.1.2 PKGBUILD and .SRCINFO in `packaging/aur/qamus` are tested) and `qamus-bin` (from the release binaries), once AUR account registration reopens.
