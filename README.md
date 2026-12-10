@@ -123,6 +123,7 @@ Without a pack, `qamus <word>` still shows definitions fetched from Wiktionary (
 | `--style auto\|full\|plain` | `full` draws a bat-style frame, `plain` is unframed text for scripts; `auto` frames on a terminal (env `QAMUS_STYLE`) |
 | `--refresh` | Ignore the online cache and refetch (online definitions only) |
 | `--offline` | Never use the network: packs only, an unknown word is not found (also env `QAMUS_OFFLINE=1`) |
+| `qamus --stdin`, `qamus suggest --stdin` | Read the word or prefix from standard input (first line, at most 4096 bytes) so it never appears in the process arguments; all other flags work as usual |
 | `qamus suggest <prefix>` | Prefix completions from the installed packs, `word<TAB>lang` per line (`--limit N`, `-l <code>`, `--json`) |
 | `--about` | Version, licences, installed data, credits and paths |
 | `qamus data install\|list\|remove` | Manage data packs (`list` takes `--json`) |
