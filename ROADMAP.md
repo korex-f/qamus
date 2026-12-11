@@ -35,12 +35,12 @@ Scope: an English↔French contextual bilingual dictionary (Oxford-Hachette styl
 
 - Pronunciation audio (v0.1.8): Wikimedia Commons recordings listed in the pack (optional `audio` table, pack schema stays 1), `audio[]` in the JSON, `qamus <word> --say [--accent]`, Ctrl+S in the TUI; files are downloaded on demand and cached in `$XDG_CACHE_HOME/qamus/audio/`.
 
-## Next (in order)
-1. **Pronunciation play key in qamus-shell** (the JSON `audio[]` and `qamus <word> --say` are ready; needs a marketplace re-verification).
-2. **GTK4 app** (`qamus-gtk`, `crates/gtk`, gtk4-rs / relm4) reading the same pack. Native bidi. AUR package, desktop file, icon and AppStream metadata.
-3. **Flathub** for the GTK app.
+## Next
+- qamus-shell 0.9.0 (pronunciation play key, card fix) is in marketplace verification (omacom/omarchy-plugin-marketplace#17820).
+- Otherwise maintenance: pack rebuilds when Kaikki/Tatoeba move on, fixes, small features. The TUI and the Omarchy plugin are the front-ends.
 
 ## On hold
+- **GTK4 app** (`qamus-gtk`, `crates/gtk`, gtk4-rs / relm4) reading the same pack, with native bidi, desktop file, icon and AppStream metadata; then **Flathub**. Shelved 2026-12-11: the TUI and the Omarchy plugin cover the use cases for now. `qamus_core::history` is already shared, so the app can pick it up later.
 - **AUR:** `qamus` (the v0.1.2 PKGBUILD and .SRCINFO in `packaging/aur/qamus` are tested) and `qamus-bin` (from the release binaries), once AUR account registration reopens.
 - **crates.io** (`cargo install qamus`), Fedora COPR, openSUSE OBS; official Debian/Fedora packages only on demand.
 

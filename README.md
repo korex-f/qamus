@@ -221,4 +221,4 @@ This is not legal advice.
 
 ## Roadmap
 
-See [ROADMAP.md](ROADMAP.md): a TUI, a GTK app and more languages (Arabic first).
+See [ROADMAP.md](ROADMAP.md) for what is next, what is on hold (a GTK app) and future languages (Arabic first).
